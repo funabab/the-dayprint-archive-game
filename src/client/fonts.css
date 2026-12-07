@@ -1,0 +1,57 @@
+@font-face {
+  font-family: 'Jost';
+  font-weight: 400;
+  font-display: swap;
+  src: url('/fonts/jost-latin-400-normal.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Jost';
+  font-weight: 500;
+  font-display: swap;
+  src: url('/fonts/jost-latin-500-normal.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Jost';
+  font-weight: 600;
+  font-display: swap;
+  src: url('/fonts/jost-latin-600-normal.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Jost';
+  font-weight: 700;
+  font-display: swap;
+  src: url('/fonts/jost-latin-700-normal.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'IBM Plex Mono';
+  font-weight: 400;
+  font-display: swap;
+  src: url('/fonts/ibm-plex-mono-latin-400-normal.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'IBM Plex Mono';
+  font-weight: 500;
+  font-display: swap;
+  src: url('/fonts/ibm-plex-mono-latin-500-normal.woff2') format('woff2');
+}
+
+:root {
+  --walnut: #6e3322;
+  --walnut-deep: #3b1d14;
+  --mat: #2f4a7a;
+  --mat-deep: #223659;
+  --slate: #3f434d;
+  --slate-2: #4b505b;
+  --slate-3: #5a5f6b;
+  --steel: #a3a7b3;
+  --periwinkle: #8d86dc;
+  --coral: #e2533f;
+  --coral-soft: #f08a78;
+  --paper: #f4f1ea;
+  --ink: #1f1d24;
+  --muted: #b8b2ab;
+  --good: #7fcf9b;
+  --radius: 14px;
+  --font: 'Jost', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --mono: 'IBM Plex Mono', ui-monospace, Menlo, monospace;
+}
