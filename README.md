@@ -77,10 +77,10 @@ Local preview falls back to localStorage for results, streaks and stats. Useful 
 
 ### 3D assets
 
-The tool props in `public/models/` are low-poly models made in Blender and exported as GLB. In three.js they use toon materials with inverted-hull outlines. All sound is synthesized with WebAudio at runtime; the game ships no audio files.
+The tools and desk props in `public/models/` are low-poly models made in Blender and exported as GLB. Tools are authored with the grip at the origin and the working tip at +Y, so the game can put the tip exactly under the pointer. In three.js they use toon materials, with a shadow-mapped sun and painted window light on the desk. All sound is synthesized with WebAudio at runtime; the game ships no audio files.
 
 ## Credits and licences
 
 - Photographs: U.S. National Archives, NASA and the Library of Congress. See the table above. Each result screen links to its record.
-- Fonts: [Jost](https://github.com/indestructible-type/Jost) and [IBM Plex Mono](https://github.com/IBM/plex), both under the SIL Open Font License 1.1.
+- Fonts: [Patrick Hand](https://fonts.google.com/specimen/Patrick+Hand) and [Lilita One](https://fonts.google.com/specimen/Lilita+One) (SIL Open Font License 1.1), and [Special Elite](https://fonts.google.com/specimen/Special+Elite) (Apache License 2.0).
 - Code: see `LICENSE`.
