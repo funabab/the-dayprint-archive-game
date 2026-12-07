@@ -96,6 +96,8 @@ class Game {
   private refreshQueued = false;
   private warnedFixedA = false;
   private settleAnim = 0;
+  private tourAt = -1;
+  private meterAt = 0;
   private finished = false;
 
   async boot() {
@@ -203,6 +205,7 @@ class Game {
       const hintH = this.ui.hint.getBoundingClientRect().height;
       this.bench.setLayout(8, top + hintH, W - 16, Math.max(120, H - top - hintH - sideH - 8));
     }
+    if (this.tourAt >= 0 && this.ui.overlay.querySelector('.tour')) this.tour(this.tourAt);
   }
 
   /* ================================================================ tray / checklist */
@@ -239,8 +242,9 @@ class Game {
 
   private renderChecklist() {
     const active = TOOLS[this.tool].step;
-    this.ui.checklist.replaceChildren(
-      h('div', { class: 'cl-head' }, h('span', {}, 'Work order'), h('span', { class: 'muted' }, `${this.results.size}/${this.ed.steps.length}`)),
+    const all = this.results.size === this.ed.steps.length;
+    this.ui.checklist.replaceChildren(h('div', { class: 'cl-paper' },
+      h('div', { class: 'cl-head' }, h('span', {}, 'Work order'), h('span', { class: `cl-count ${all ? 'all' : ''}` }, `${this.results.size}/${this.ed.steps.length}`)),
       ...this.ed.steps.map((s, i) => {
         const v = this.results.get(s.kind);
         return h(
@@ -258,22 +262,22 @@ class Game {
           v ? starRow(v.stars, 3, 'stars small') : h('span', { class: 'cl-todo' }, 'to do'),
         );
       }),
-    );
+    ));
     const done = this.results.size;
     $('#btn-list').dataset.count = `${done}/${this.ed.steps.length}`;
   }
 
   private selectTool(k: ToolKey) {
     this.tool = k;
-    this.pickingSource = k === 'pen' && !this.wb.source;
-    this.bench?.hold(TOOLS[k].held);
-    this.bench?.showCursor(null);
-    this.bench?.showRegions(k === 'tint' ? this.tintRegion : null);
     // the pin belongs to the tweezers: put it away with them
     if (k !== 'tweezers' && this.wb.pin) {
       this.wb.pin = null;
       this.wb.emit({ type: 'pose' });
     }
+    this.pickingSource = k === 'pen' && !this.wb.source;
+    this.bench?.hold(TOOLS[k].held);
+    this.bench?.showCursor(null);
+    this.bench?.showRegions(k === 'tint' ? this.tintRegion : null);
     this.bench?.showSource(k === 'pen' ? this.sourceWorld() : null);
     this.ui.tray.querySelectorAll<HTMLButtonElement>('.tool').forEach((b) => {
       b.classList.toggle('on', b.dataset.tool === k);
@@ -899,9 +903,20 @@ class Game {
           this.paintLocal = hit.local;
           this.bench.showSource(this.sourceWorld(hit.local, hit.frag));
         }
+        if (performance.now() - this.meterAt > 180) this.strokeMeter();
         break;
       }
     }
+  }
+
+  /** Progress bar for the pen and the tint brush; returns how far along the job is. */
+  private strokeMeter() {
+    this.meterAt = performance.now();
+    const pen = this.tool === 'pen';
+    const done = pen ? 1 - this.wb.healLeft() : this.wb.tintCoverage(this.tintRegion);
+    const fill = document.querySelector<HTMLElement>(`${pen ? '#heal-meter' : '#tint-meter'} .meter-fill`);
+    if (fill) fill.style.width = `${done * 100}%`;
+    return done;
   }
 
   private onUp(e: PointerEvent, cancelled = false) {
@@ -940,15 +955,9 @@ class Game {
           wb.endHeal();
           this.paintLocal = null;
           this.bench.showSource(this.sourceWorld());
-          const left = wb.healLeft();
-          const fill = document.querySelector<HTMLElement>('#heal-meter .meter-fill');
-          if (fill) fill.style.width = `${(1 - left) * 100}%`;
-          if (left < 0.06) this.cheer('heal', 'Good as new!');
+          if (this.strokeMeter() > 0.94) this.cheer('heal', 'Good as new!');
         } else if (this.tool === 'tint') {
-          const cov = wb.tintCoverage(this.tintRegion);
-          const fill = document.querySelector<HTMLElement>('#tint-meter .meter-fill');
-          if (fill) fill.style.width = `${cov * 100}%`;
-          if (cov > 0.9) this.cheer(`tint${this.tintRegion}`, 'Nicely filled!');
+          if (this.strokeMeter() > 0.9) this.cheer(`tint${this.tintRegion}`, 'Nicely filled!');
         }
         break;
     }
@@ -1014,6 +1023,9 @@ class Game {
       if (k < 1) this.settleAnim = requestAnimationFrame(step);
       else {
         sound.play('seat');
+        wb.pin = null;
+        wb.emit({ type: 'pose' });
+        if (this.tool === 'tweezers') this.renderPanel();
         this.bench?.bumpPrint();
         this.cheer('tear', 'Snap!');
         this.flash('Seated. Both features continue across the seam.', 'good');
@@ -1023,9 +1035,6 @@ class Game {
   }
 
   private doPuff(hit: Hit) {
-        wb.pin = null;
-        wb.emit({ type: 'pose' });
-        if (this.tool === 'tweezers') this.renderPanel();
     if (!this.bench) return;
     const lifted = this.wb.puff(hit.world, 55);
     this.bench.puffFx(hit.world, lifted);
@@ -1117,6 +1126,12 @@ class Game {
 
   private onKey(e: KeyboardEvent) {
     if (!this.bench || e.target instanceof HTMLInputElement) return;
+    if (this.tourAt >= 0 && this.ui.overlay.querySelector('.tour')) {
+      if (e.key === 'Escape') this.tour(-1);
+      else if (e.key === 'ArrowRight' || e.key === 'Enter') this.tour(this.tourAt + 1);
+      else if (e.key === 'ArrowLeft' && this.tourAt > 0) this.tour(this.tourAt - 1);
+      return;
+    }
     const wb = this.wb;
     if (this.tool === 'tweezers' && wb.pose) {
       const step = e.shiftKey ? 4 : 1;
@@ -1308,11 +1323,98 @@ class Game {
           sound.unlock();
           sound.play('paper');
           practice.markIntro();
+          this.tour(0);
+        },
+      }, 'Show me around'),
+      h('button', {
+        class: 'btn ghost',
+        onclick: () => {
+          sound.unlock();
+          sound.play('paper');
+          practice.markIntro();
           this.ui.overlay.replaceChildren();
         },
-      }, fromHelp ? 'Back to the bench' : 'Open the sleeve'),
+      }, fromHelp ? 'Back to the bench' : 'Skip, open the sleeve'),
     );
     this.ui.overlay.replaceChildren(h('div', { class: 'scrim' }, card));
+  }
+
+  /* ================================================================ walkthrough */
+
+  /** Coach marks: one part of the bench is lit at a time, the rest is dimmed. */
+  private tour(i: number) {
+    const wide = this.root.classList.contains('wide');
+    const frame = this.bench?.frame();
+    const stops: { at: string | DOMRect | null; title: string; text: string }[] = [
+      {
+        at: frame ? new DOMRect(frame.x, frame.y, frame.w, frame.h) : null,
+        title: 'The print',
+        text: 'Today’s damaged photograph. With Inspect in hand, drag to tilt it under the light. Scroll or pinch to zoom.',
+      },
+      {
+        at: wide ? '#checklist' : '#btn-list',
+        title: 'Work order',
+        text: 'The faults on this print. Tap a line to pick up its tool. The order you work in matters.',
+      },
+      { at: '#tray', title: 'Tools', text: 'Every fault has its own tool. Inspect and the Loupe only look: they never change the print.' },
+      { at: '#hint', title: 'Hint', text: 'What the tool in your hand does, and what to look for.' },
+      { at: '.panel-wrap', title: 'Tool notes', text: 'Settings and progress for the tool in your hand.' },
+      { at: '.view-controls', title: 'Handling', text: 'Flip the print to read the slip on its back, zoom in, or fit it to the bench again.' },
+      { at: '#proof', title: 'Proof', text: 'When a step looks right, stamp it. Each proof is graded out of three stars and is final.' },
+      { at: '.top-actions', title: 'Help, sound, archive', text: 'Replay this tour, mute the bench, or open past prints and the Tool lab.' },
+    ];
+    const rects = stops.flatMap((s) => {
+      const r = typeof s.at === 'string' ? document.querySelector(s.at)?.getBoundingClientRect() : s.at;
+      return r && r.width > 4 && r.height > 4 ? [{ ...s, r }] : [];
+    });
+    this.tourAt = i;
+    const stop = rects[i];
+    if (!stop) {
+      this.tourAt = -1;
+      this.ui.overlay.replaceChildren();
+      return;
+    }
+    const W = this.root.clientWidth;
+    const H = this.root.clientHeight;
+    const pad = 7;
+    const x0 = Math.max(4, stop.r.left - pad);
+    const y0 = Math.max(4, stop.r.top - pad);
+    const x1 = Math.min(W - 4, stop.r.right + pad);
+    const y1 = Math.min(H - 4, stop.r.bottom + pad);
+    const hole = h('div', { class: 'tour-hole', style: `left:${x0}px;top:${y0}px;width:${x1 - x0}px;height:${y1 - y0}px` });
+    const last = i === rects.length - 1;
+    const go = (to: number) => {
+      sound.play('tap');
+      this.tour(to);
+    };
+    const card = h('div', { class: 'tour-card', role: 'dialog', 'aria-label': stop.title },
+      h('div', { class: 'tour-count' }, `${i + 1} of ${rects.length}`),
+      h('h3', {}, stop.title),
+      h('p', {}, stop.text),
+      h('div', { class: 'tour-dots' }, ...rects.map((_, k) => h('span', { class: k === i ? 'on' : '' }))),
+      h('div', { class: 'tour-actions' },
+        h('button', { class: 'btn ghost', onclick: () => go(-1) }, 'Skip'),
+        i > 0 ? h('button', { class: 'btn ghost', onclick: () => go(i - 1) }, 'Back') : null,
+        h('button', { class: 'btn primary', onclick: () => go(last ? -1 : i + 1) }, last ? 'Start' : 'Next'),
+      ),
+    );
+    this.ui.overlay.replaceChildren(h('div', { class: 'tour' }, hole, card));
+    // put the card beside the lit part, wherever there is room
+    const cw = card.offsetWidth;
+    const ch = card.offsetHeight;
+    const gap = 16;
+    const clampX = (x: number) => Math.min(W - cw - 10, Math.max(10, x));
+    const clampY = (y: number) => Math.min(H - ch - 10, Math.max(10, y));
+    const midX = clampX((x0 + x1) / 2 - cw / 2);
+    const midY = clampY((y0 + y1) / 2 - ch / 2);
+    let pos: [number, number];
+    if (y1 + gap + ch <= H - 10) pos = [midX, y1 + gap];
+    else if (y0 - gap - ch >= 10) pos = [midX, y0 - gap - ch];
+    else if (x0 - gap - cw >= 10) pos = [x0 - gap - cw, midY];
+    else if (x1 + gap + cw <= W - 10) pos = [x1 + gap, midY];
+    else pos = [clampX((x0 + x1) / 2 - cw / 2), clampY((y0 + y1) / 2 - ch / 2)];
+    card.style.left = `${pos[0]}px`;
+    card.style.top = `${pos[1]}px`;
   }
 
   private openArchive() {
