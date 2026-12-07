@@ -1,57 +1,41 @@
 @font-face {
-  font-family: 'Jost';
+  font-family: 'Patrick Hand';
   font-weight: 400;
   font-display: swap;
-  src: url('/fonts/jost-latin-400-normal.woff2') format('woff2');
+  src: url('/fonts/patrick-hand-latin-400-normal.woff2') format('woff2');
 }
 @font-face {
-  font-family: 'Jost';
-  font-weight: 500;
-  font-display: swap;
-  src: url('/fonts/jost-latin-500-normal.woff2') format('woff2');
-}
-@font-face {
-  font-family: 'Jost';
-  font-weight: 600;
-  font-display: swap;
-  src: url('/fonts/jost-latin-600-normal.woff2') format('woff2');
-}
-@font-face {
-  font-family: 'Jost';
-  font-weight: 700;
-  font-display: swap;
-  src: url('/fonts/jost-latin-700-normal.woff2') format('woff2');
-}
-@font-face {
-  font-family: 'IBM Plex Mono';
+  font-family: 'Lilita One';
   font-weight: 400;
   font-display: swap;
-  src: url('/fonts/ibm-plex-mono-latin-400-normal.woff2') format('woff2');
+  src: url('/fonts/lilita-one-latin-400-normal.woff2') format('woff2');
 }
 @font-face {
-  font-family: 'IBM Plex Mono';
-  font-weight: 500;
+  font-family: 'Special Elite';
+  font-weight: 400;
   font-display: swap;
-  src: url('/fonts/ibm-plex-mono-latin-500-normal.woff2') format('woff2');
+  src: url('/fonts/special-elite-latin-400-normal.woff2') format('woff2');
 }
 
 :root {
-  --walnut: #6e3322;
-  --walnut-deep: #3b1d14;
-  --mat: #2f4a7a;
-  --mat-deep: #223659;
-  --slate: #3f434d;
-  --slate-2: #4b505b;
-  --slate-3: #5a5f6b;
-  --steel: #a3a7b3;
-  --periwinkle: #8d86dc;
-  --coral: #e2533f;
-  --coral-soft: #f08a78;
-  --paper: #f4f1ea;
-  --ink: #1f1d24;
-  --muted: #b8b2ab;
-  --good: #7fcf9b;
-  --radius: 14px;
-  --font: 'Jost', system-ui, -apple-system, 'Segoe UI', sans-serif;
-  --mono: 'IBM Plex Mono', ui-monospace, Menlo, monospace;
+  --wood: #c07a42;
+  --wood-lit: #d79a5c;
+  --wood-dark: #8a4f2a;
+  --line: #4a2414;
+  --desk: #5a2f1c;
+  --blue: #2f86d6;
+  --blue-lit: #4ea3ea;
+  --blue-dark: #1a4f8f;
+  --coral: #e8543d;
+  --coral-dark: #a53220;
+  --gold: #f5b83a;
+  --leaf: #58b368;
+  --leaf-dark: #2f7a40;
+  --paper: #fbf3df;
+  --paper-2: #f0e4c8;
+  --ink: #3b2418;
+  --ink-soft: #7a5a48;
+  --font: 'Patrick Hand', 'Comic Sans MS', 'Chalkboard SE', cursive;
+  --display: 'Lilita One', 'Arial Black', Impact, sans-serif;
+  --type: 'Special Elite', 'Courier New', monospace;
 }
