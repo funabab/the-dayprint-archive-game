@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="initial-scale=1.0, maximum-scale=1.0, minimum-scale=1.0, width=device-width, height=device-height, user-scalable=0"
+    />
+    <link rel="stylesheet" href="fonts.css" />
+    <link rel="stylesheet" href="splash.css" />
+    <title>The Dayprint Archive</title>
+  </head>
+  <body>
+    <main class="card" id="card">
+      <header class="strip">
+        <div class="brand"><span class="mark"></span>The Dayprint Archive</div>
+        <div class="meta"><span id="date"></span><span class="dot">·</span><span id="origin"></span></div>
+      </header>
+      <button class="stage" id="stage" aria-describedby="invite">
+        <span class="mat"></span>
+        <span class="print" id="print"><canvas id="preview"></canvas></span>
+        <span class="sleeve" aria-hidden="true"><span class="sleeve-label">No. <span id="accno"></span></span></span>
+        <span class="rake" aria-hidden="true"></span>
+      </button>
+      <footer class="foot">
+        <div class="invite">
+          <span class="dispatch" id="dispatch"></span>
+          <strong id="invite"></strong>
+        </div>
+        <div class="actions">
+          <span class="streak" id="streak" hidden></span>
+          <button class="go" id="go">Open the sleeve</button>
+        </div>
+      </footer>
+    </main>
+    <script type="module" src="splash.ts"></script>
+  </body>
+</html>
