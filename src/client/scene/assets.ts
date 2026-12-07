@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { mergeVertices, toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 /** Bench palette shared by 3D materials and the DOM. */
 export const PALETTE = {
@@ -14,40 +14,101 @@ export const PALETTE = {
   ink: '#2b2233',
 };
 
-let gradient: THREE.DataTexture | null = null;
+const ramps = new Map<string, THREE.DataTexture>();
 
-/** Soft four-band ramp: painted shading rather than hard comic bands. */
-export const toonGradient = () => {
-  if (gradient) return gradient;
-  const steps = [118, 176, 226, 255];
+const ramp = (key: string, steps: number[]) => {
+  const cached = ramps.get(key);
+  if (cached) return cached;
   const data = new Uint8Array(steps.flatMap((v) => [v, v, v, 255]));
-  gradient = new THREE.DataTexture(data, steps.length, 1, THREE.RGBAFormat);
-  gradient.minFilter = THREE.NearestFilter;
-  gradient.magFilter = THREE.NearestFilter;
-  gradient.needsUpdate = true;
-  return gradient;
+  const tex = new THREE.DataTexture(data, steps.length, 1, THREE.RGBAFormat);
+  tex.minFilter = THREE.NearestFilter;
+  tex.magFilter = THREE.NearestFilter;
+  tex.needsUpdate = true;
+  ramps.set(key, tex);
+  return tex;
 };
+
+/**
+ * Three hard bands for objects: shadow, body colour, lit. The lit band only
+ * starts at faces turned well toward the sun, so from above each object shows
+ * a bright side, a body tone and a shadow side instead of one flat colour.
+ */
+export const toonGradient = () => ramp('model', [84, 84, 84, 172, 172, 172, 255, 255]);
+
+/** Flat ground (desk, mat): fully lit unless it faces away, so only cast shadows mark it. */
+export const groundGradient = () => ramp('ground', [150, 255, 255, 255]);
 
 export const toon = (color: THREE.ColorRepresentation, opts: Partial<THREE.MeshToonMaterialParameters> = {}) =>
   new THREE.MeshToonMaterial({ color: new THREE.Color(color), gradientMap: toonGradient(), ...opts });
 
-/** Swap glTF materials for toon ones (keeping their base colour) and smooth the shading. */
+/** Ink line colour shared by the 3D outlines and the DOM. */
+export const INK_LINE = '#43201a';
+
+let inkMaterial: THREE.ShaderMaterial | null = null;
+
+/**
+ * Inverted-hull outline: the back faces of a slightly inflated copy, drawn in
+ * flat ink. The width is set in view space so every object gets the same line.
+ */
+const ink = () => {
+  if (inkMaterial) return inkMaterial;
+  inkMaterial = new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    uniforms: { width: { value: 0.011 }, color: { value: new THREE.Color(INK_LINE) } },
+    vertexShader: `
+      uniform float width;
+      void main() {
+        vec4 mv = modelViewMatrix * vec4(position, 1.0);
+        mv.xyz += normalize(normalMatrix * normal) * width;
+        gl_Position = projectionMatrix * mv;
+      }`,
+    fragmentShader: `
+      uniform vec3 color;
+      void main() {
+        gl_FragColor = vec4(color, 1.0);
+        #include <colorspace_fragment>
+      }`,
+  });
+  return inkMaterial;
+};
+
+/** A welded, smooth-normal copy of a mesh, so the hull stays closed across hard edges. */
+const hullOf = (mesh: THREE.Mesh) => {
+  const bare = new THREE.BufferGeometry();
+  bare.setAttribute('position', mesh.geometry.getAttribute('position').clone());
+  if (mesh.geometry.index) bare.setIndex(mesh.geometry.index.clone());
+  const welded = mergeVertices(bare, 1e-4);
+  welded.computeVertexNormals();
+  const hull = new THREE.Mesh(welded, ink());
+  hull.name = 'ink';
+  return hull;
+};
+
+/** Swap glTF materials for toon ones (keeping their base colour), crease the shading and add ink lines. */
 const stylize = (root: THREE.Object3D) => {
+  const meshes: THREE.Mesh[] = [];
   root.traverse((o) => {
-    if (!(o instanceof THREE.Mesh)) return;
+    if (o instanceof THREE.Mesh) meshes.push(o);
+  });
+  for (const o of meshes) {
+    let glass = false;
     const convert = (mm: THREE.Material) => {
       // the Blender script writes display (sRGB) values into the base colour slot
       const raw = mm instanceof THREE.MeshStandardMaterial ? mm.color : new THREE.Color('#cccccc');
       const base = new THREE.Color().setRGB(raw.r, raw.g, raw.b, THREE.SRGBColorSpace);
-      if (mm.name.startsWith('Glass'))
+      if (mm.name.startsWith('Glass')) {
+        glass = true;
         return new THREE.MeshBasicMaterial({ color: base, transparent: true, opacity: 0.28, depthWrite: false });
+      }
       return toon(base);
     };
+    const hull = hullOf(o);
     o.material = Array.isArray(o.material) ? o.material.map(convert) : convert(o.material);
     o.geometry = toCreasedNormals(o.geometry, Math.PI / 3.2);
     o.castShadow = true;
     o.receiveShadow = false;
-  });
+    if (!glass) o.add(hull);
+  }
   return root;
 };
 

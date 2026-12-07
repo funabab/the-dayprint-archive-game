@@ -4,7 +4,7 @@ import type { Speck } from '../engine/damage';
 import { ctx2d, makeCanvas } from '../engine/raster';
 import type { Workbench } from '../engine/workbench';
 import { applyPose } from '../engine/workbench';
-import { blobTexture, matTexture, type ModelName, PALETTE, sparkTexture, toon, windowTexture, woodTexture } from './assets';
+import { blobTexture, groundGradient, matTexture, type ModelName, PALETTE, sparkTexture, toon, windowTexture, woodTexture } from './assets';
 
 export type Hit = {
   /** Image pixels in the fragment's own coordinates (what the brush paints). */
@@ -216,17 +216,17 @@ export class Bench {
     sc.near = 1;
     sc.far = 24;
     sun.shadow.bias = -0.0015;
-    sun.shadow.radius = 5;
+    sun.shadow.radius = 1.6;
     this.scene.add(hemi, sun);
 
-    const desk = new THREE.Mesh(new THREE.PlaneGeometry(30, 30), toon('#ffffff', { map: woodTexture() }));
+    const desk = new THREE.Mesh(new THREE.PlaneGeometry(30, 30), toon('#ffffff', { map: woodTexture(), gradientMap: groundGradient() }));
     desk.rotation.x = -Math.PI / 2;
     desk.position.y = -0.03;
     desk.receiveShadow = true;
     this.scene.add(desk);
 
-    const mw = this.printW + 2.7;
-    const mh = this.printH + 2.1;
+    const mw = this.printW + 0.9;
+    const mh = this.printH + 0.7;
     const shape = new THREE.Shape();
     const r = 0.1;
     shape.moveTo(-mw / 2 + r, -mh / 2);
@@ -240,7 +240,7 @@ export class Bench {
     shape.quadraticCurveTo(-mw / 2, -mh / 2, -mw / 2 + r, -mh / 2);
     const matGeo = new THREE.ExtrudeGeometry(shape, { depth: 0.03, bevelEnabled: false, curveSegments: 6 });
     this.planarUV(matGeo, mw, mh);
-    const mat = new THREE.Mesh(matGeo, [toon('#ffffff', { map: matTexture(mw, mh) }), toon(PALETTE.matDeep)]);
+    const mat = new THREE.Mesh(matGeo, [toon('#ffffff', { map: matTexture(mw, mh), gradientMap: groundGradient() }), toon(PALETTE.matDeep)]);
     mat.rotation.x = -Math.PI / 2;
     mat.position.y = -0.03;
     mat.receiveShadow = true;
@@ -258,8 +258,8 @@ export class Bench {
       m.renderOrder = -3;
       this.scene.add(m);
     };
-    pane('shade', 0.26, THREE.NormalBlending, 0.0012);
-    pane('sun', 0.2, THREE.AdditiveBlending, 0.0016);
+    pane('shade', 0.3, THREE.NormalBlending, 0.0012);
+    pane('sun', 0.3, THREE.AdditiveBlending, 0.0016);
 
     const props = this.models.props;
     const put = (name: string, x: number, y: number, z: number, ry = 0, scale = 1) => {
@@ -273,18 +273,15 @@ export class Bench {
     };
     const top = -mh / 2;
     const right = mw / 2;
-    const edge = this.printW / 2;
-    // on the mat, in the clear strip to the right of the print
-    put('Tape', edge + 0.7, 0, -0.5, 0.3, 0.7);
-    put('Weight', edge + 0.62, 0, 0.2, 0, 0.75);
-    put('Film', edge + 0.9, 0, 0.75, 0, 0.8);
-    // around the mat, on the desk
-    put('Mug', right + 0.5, -0.03, -0.75, -0.5, 0.95);
-    put('Ink', right + 0.5, -0.03, 0.15, 0.4);
-    put('Notebook', right + 1.45, -0.03, 1.2, -0.22);
-    put('ArchiveBox', -right - 1.15, -0.03, 0.55, 0.16);
-    put('FilmLying', right + 0.45, -0.03, 1.15, 0.7);
-    put('Film', -right - 0.5, -0.03, top + 0.55, 0, 1);
+    // clutter straddles the mat edge, so it stays in frame beside the print
+    put('ArchiveBox', -right - 0.95, -0.03, -0.25, 0.14, 0.95);
+    put('Mug', -right - 0.3, -0.03, mh / 2 - 0.15, -0.5, 0.72);
+    put('FilmLying', -right - 0.75, -0.03, mh / 2 + 0.55, 0.9, 0.8);
+    put('Film', right + 0.12, 0, top + 0.45, 0, 0.72);
+    put('Ink', right + 0.05, 0, top + 1.2, 0.4, 0.75);
+    put('Tape', right + 0.1, 0, 0.35, 0.3, 0.62);
+    put('Weight', right - 0.02, 0, mh / 2 - 0.5, 0, 0.62);
+    put('Notebook', right + 1.5, -0.03, 0.9, -0.22);
   }
 
   private planarUV(geo: THREE.BufferGeometry, w: number, h: number, mirror = false) {
@@ -778,6 +775,12 @@ export class Bench {
 
   /* ================================================================ camera / handling */
 
+  /** The screen rectangle the print is fitted into. */
+  frame() {
+    const { x, y, w, h } = this.layout;
+    return { x, y, w, h };
+  }
+
   setLayout(x: number, y: number, w: number, h: number) {
     const W = this.canvas.parentElement?.clientWidth ?? window.innerWidth;
     const H = this.canvas.parentElement?.clientHeight ?? window.innerHeight;
@@ -792,8 +795,10 @@ export class Bench {
     const { x, y, w, h, W, H } = this.layout;
     const tilt = CAM_TILT;
     const fov = this.camera.fov * (Math.PI / 180);
-    const cw = this.printW + 0.34;
-    const ch = (this.printH + 0.34) * Math.cos(tilt) + THICK;
+    // on a roomy screen pull back far enough to see the mat edge and the desk around it
+    const pad = w > 560 && h > 420 ? 1.25 : 0.34;
+    const cw = this.printW + pad;
+    const ch = (this.printH + pad * 0.8) * Math.cos(tilt) + THICK;
     const tanH = Math.tan(fov / 2);
     this.camera.aspect = W / H;
     this.camera.clearViewOffset();
@@ -801,7 +806,7 @@ export class Bench {
     // under perspective the near edge of a tilted print looms larger.
     let D = (H / (2 * tanH)) * Math.max(cw / w, ch / h);
     const hx = cw / 2;
-    const hz = (this.printH + 0.34) / 2;
+    const hz = (this.printH + pad * 0.8) / 2;
     const corners = [-1, 1].flatMap((sx) => [-1, 1].flatMap((sz) => [0, THICK].map((y) => new THREE.Vector3(sx * hx, y, sz * hz))));
     const v = new THREE.Vector3();
     for (let it = 0; it < 4; it++) {
