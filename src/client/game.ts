@@ -269,6 +269,11 @@ class Game {
     this.bench?.hold(TOOLS[k].held);
     this.bench?.showCursor(null);
     this.bench?.showRegions(k === 'tint' ? this.tintRegion : null);
+    // the pin belongs to the tweezers: put it away with them
+    if (k !== 'tweezers' && this.wb.pin) {
+      this.wb.pin = null;
+      this.wb.emit({ type: 'pose' });
+    }
     this.bench?.showSource(k === 'pen' ? this.sourceWorld() : null);
     this.ui.tray.querySelectorAll<HTMLButtonElement>('.tool').forEach((b) => {
       b.classList.toggle('on', b.dataset.tool === k);
@@ -1018,6 +1023,9 @@ class Game {
   }
 
   private doPuff(hit: Hit) {
+        wb.pin = null;
+        wb.emit({ type: 'pose' });
+        if (this.tool === 'tweezers') this.renderPanel();
     if (!this.bench) return;
     const lifted = this.wb.puff(hit.world, 55);
     this.bench.puffFx(hit.world, lifted);
