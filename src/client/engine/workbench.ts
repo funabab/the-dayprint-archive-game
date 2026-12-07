@@ -357,6 +357,46 @@ export class Workbench {
     if (minx <= maxx) this.refresh({ x: minx - 1, y: miny - 1, w: maxx - minx + 3, h: maxy - miny + 3 });
   }
 
+  private healIdx: Uint32Array | null = null;
+
+  /** Share of the fixed damage still showing (1 = untouched, 0 = all retouched). */
+  healLeft(): number {
+    const truth = this.prep.truth.data;
+    const dmg = this.prep.damaged.data;
+    if (!this.healIdx) {
+      const idx: number[] = [];
+      const m = this.prep.healMask;
+      for (let i = 0; i < m.length; i++) {
+        if (!m[i]) continue;
+        const o = i * 4;
+        if (Math.abs(dmg[o + 1]! - truth[o + 1]!) > 18) idx.push(i);
+      }
+      this.healIdx = Uint32Array.from(idx);
+    }
+    if (!this.healIdx.length) return 0;
+    const work = this.work.data;
+    let left = 0;
+    for (const i of this.healIdx) {
+      const o = i * 4 + 1;
+      if (Math.abs(work[o]! - truth[o]!) > Math.abs(dmg[o]! - truth[o]!) * 0.5) left++;
+    }
+    return left / this.healIdx.length;
+  }
+
+  /** How much of a colour region's core has been tinted with its own swatch. */
+  tintCoverage(region: number): number {
+    const core = this.regionCore[region];
+    if (!core) return 0;
+    let n = 0;
+    let covered = 0;
+    for (let i = 0; i < core.length; i++) {
+      if (!core[i]) continue;
+      n++;
+      if (this.tintAlpha[i]! >= 0.35 && this.tintIndex[i] === region) covered++;
+    }
+    return n ? covered / n : 0;
+  }
+
   aliveDust(): number {
     return this.dust.filter((s) => s.alive).length;
   }

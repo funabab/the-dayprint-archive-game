@@ -19,7 +19,9 @@ type SoundName =
   | 'bad'
   | 'flip'
   | 'fanfare'
-  | 'warn';
+  | 'warn'
+  | 'star'
+  | 'sparkle';
 
 const STORE_KEY = 'dayprint:sound';
 
@@ -175,10 +177,27 @@ class Sound {
         this.tone(440, 0.12, 'triangle', 0.08);
         this.tone(370, 0.16, 'triangle', 0.08, 0.1);
         break;
+      case 'star':
+        this.tone(1568, 0.22, 'triangle', 0.11);
+        this.tone(2093, 0.3, 'sine', 0.07, 0.05);
+        break;
+      case 'sparkle':
+        [1319, 1568, 2093, 2637].forEach((f, i) => this.tone(f, 0.18, 'sine', 0.06, i * 0.05));
+        break;
       case 'fanfare':
         [523, 659, 784, 1047].forEach((f, i) => this.tone(f, 0.35, 'triangle', 0.1, i * 0.11));
         break;
     }
+  }
+
+  /** Rising note for a combo: each step climbs the pentatonic scale. */
+  chime(step: number) {
+    if (!this.enabled || !this.ctx) return;
+    const scale = [0, 2, 4, 7, 9, 12, 14, 16, 19, 21, 24];
+    const semi = scale[Math.min(scale.length - 1, Math.max(0, step))]!;
+    const f = 660 * Math.pow(2, semi / 12);
+    this.tone(f, 0.16, 'triangle', 0.1);
+    this.tone(f * 2, 0.1, 'sine', 0.04, 0.02);
   }
 
   stopRoom() {
