@@ -4,7 +4,7 @@ import type { Speck } from '../engine/damage';
 import { ctx2d, makeCanvas } from '../engine/raster';
 import type { Workbench } from '../engine/workbench';
 import { applyPose } from '../engine/workbench';
-import { matTexture, type ModelName, PALETTE, toon, walnutTexture, windowLightTexture } from './assets';
+import { blobTexture, matTexture, type ModelName, PALETTE, sparkTexture, toon, windowTexture, woodTexture } from './assets';
 
 export type Hit = {
   /** Image pixels in the fragment's own coordinates (what the brush paints). */
@@ -37,7 +37,11 @@ const TIP: Record<Exclude<HeldTool, null>, number> = {
 
 const PRINT_SIZE = 2;
 const THICK = 0.012;
-const TIP_DIR = new THREE.Vector3(-0.42, -0.72, -0.55).normalize();
+/** Direction a held tool points: down onto the print, leaning like a right hand holds it. */
+const TIP_DIR = new THREE.Vector3(-0.6, -0.42, -0.68).normalize();
+/** Camera lean from straight-down, in radians. */
+const CAM_TILT = (16 * Math.PI) / 180;
+const TOOL_SCALE: Record<Exclude<HeldTool, null>, number> = { bulb: 0.46, brush: 0.6, tweezers: 0.85, pen: 0.62, tint: 0.62, loupe: 0.8 };
 
 type Frag = {
   group: THREE.Group;
@@ -52,6 +56,8 @@ type Frag = {
 };
 
 type Flyer = { pos: THREE.Vector3; vel: THREE.Vector3; life: number; size: number; rot: number };
+type Spark = { sprite: THREE.Sprite; vel: THREE.Vector3; life: number; size: number };
+type Ring = { mesh: THREE.Mesh; life: number; size: number };
 
 export class Bench {
   readonly renderer: THREE.WebGLRenderer;
@@ -81,6 +87,13 @@ export class Bench {
   private rigPress = 0;
   private rigPressTarget = 0;
   private squeeze = 0;
+  private rigVel = new THREE.Vector3();
+  private toolShadow: THREE.Mesh;
+  private sparks: Spark[] = [];
+  private rings: Ring[] = [];
+  private sparkMat: THREE.SpriteMaterial;
+  private ringTex: THREE.Texture;
+  private bump = 0;
   private cursor: THREE.Mesh;
   private pinMarker: THREE.Group;
   private sourceMarker: THREE.Group;
@@ -108,10 +121,12 @@ export class Bench {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.canvas = this.renderer.domElement;
     this.canvas.className = 'bench-canvas';
     host.appendChild(this.canvas);
-    this.scene.background = new THREE.Color('#3b1d14');
+    this.scene.background = new THREE.Color('#5a2f1c');
 
     // ---- paper geometry
     const longest = Math.max(wb.w, wb.h);
@@ -159,6 +174,18 @@ export class Bench {
 
     this.scene.add(this.rig);
 
+    const blob = blobTexture(0.05);
+    this.toolShadow = new THREE.Mesh(
+      new THREE.PlaneGeometry(1, 1),
+      new THREE.MeshBasicMaterial({ map: blob, color: 0x1a1030, transparent: true, opacity: 0.3, depthWrite: false, depthTest: false }),
+    );
+    this.toolShadow.rotation.x = -Math.PI / 2;
+    this.toolShadow.renderOrder = 8;
+    this.toolShadow.visible = false;
+    this.scene.add(this.toolShadow);
+    this.sparkMat = new THREE.SpriteMaterial({ map: sparkTexture(), color: '#fff3c4', transparent: true, depthTest: false, depthWrite: false });
+    this.ringTex = blobTexture(0.72);
+
     wb.on((e) => {
       if (e.type === 'pixels') this.updatePaper(e.rect);
       if (e.type === 'dust') this.updateDust();
@@ -175,34 +202,33 @@ export class Bench {
   /* ================================================================ room */
 
   private buildRoom() {
-    const hemi = new THREE.HemisphereLight('#b9c6ff', '#6a3a26', 1.1);
-    const key = new THREE.DirectionalLight('#ffe2bd', 2.1);
-    key.position.set(-3, 6, -2);
-    this.scene.add(hemi, key);
+    // Late-afternoon sun through a window on the left, cool sky fill from above.
+    const hemi = new THREE.HemisphereLight('#fff6ea', '#b06a40', 1.05);
+    const sun = new THREE.DirectionalLight('#ffe2b8', 2.0);
+    sun.position.set(-6, 6.5, -4);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(2048, 2048);
+    const sc = sun.shadow.camera;
+    sc.left = -8;
+    sc.right = 8;
+    sc.top = 7;
+    sc.bottom = -7;
+    sc.near = 1;
+    sc.far = 24;
+    sun.shadow.bias = -0.0015;
+    sun.shadow.radius = 5;
+    this.scene.add(hemi, sun);
 
-    const desk = new THREE.Mesh(new THREE.PlaneGeometry(24, 24), toon(PALETTE.walnut, { map: walnutTexture() }));
+    const desk = new THREE.Mesh(new THREE.PlaneGeometry(30, 30), toon('#ffffff', { map: woodTexture() }));
     desk.rotation.x = -Math.PI / 2;
     desk.position.y = -0.03;
+    desk.receiveShadow = true;
     this.scene.add(desk);
 
-    const light = new THREE.Mesh(
-      new THREE.PlaneGeometry(9, 9),
-      new THREE.MeshBasicMaterial({
-        map: windowLightTexture(),
-        transparent: true,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-        opacity: 0.45,
-      }),
-    );
-    light.rotation.x = -Math.PI / 2;
-    light.position.set(-1.2, -0.02, -1.4);
-    this.scene.add(light);
-
-    const mw = this.printW + 1.1;
-    const mh = this.printH + 1.0;
+    const mw = this.printW + 2.7;
+    const mh = this.printH + 2.1;
     const shape = new THREE.Shape();
-    const r = 0.08;
+    const r = 0.1;
     shape.moveTo(-mw / 2 + r, -mh / 2);
     shape.lineTo(mw / 2 - r, -mh / 2);
     shape.quadraticCurveTo(mw / 2, -mh / 2, mw / 2, -mh / 2 + r);
@@ -212,22 +238,53 @@ export class Bench {
     shape.quadraticCurveTo(-mw / 2, mh / 2, -mw / 2, mh / 2 - r);
     shape.lineTo(-mw / 2, -mh / 2 + r);
     shape.quadraticCurveTo(-mw / 2, -mh / 2, -mw / 2 + r, -mh / 2);
-    const matGeo = new THREE.ExtrudeGeometry(shape, { depth: 0.025, bevelEnabled: false });
+    const matGeo = new THREE.ExtrudeGeometry(shape, { depth: 0.03, bevelEnabled: false, curveSegments: 6 });
     this.planarUV(matGeo, mw, mh);
-    const mat = new THREE.Mesh(matGeo, [toon('#ffffff', { map: matTexture(mw, mh) }), toon('#22355a')]);
+    const mat = new THREE.Mesh(matGeo, [toon('#ffffff', { map: matTexture(mw, mh) }), toon(PALETTE.matDeep)]);
     mat.rotation.x = -Math.PI / 2;
-    mat.position.y = -0.025;
+    mat.position.y = -0.03;
+    mat.receiveShadow = true;
+    mat.castShadow = true;
     this.scene.add(mat);
 
-    const caddy = this.models.caddy.clone();
-    caddy.scale.setScalar(0.62);
-    caddy.position.set(mw / 2 + 1.0, 0, -mh / 2 + 0.6);
-    caddy.rotation.y = Math.PI / 2;
-    this.scene.add(caddy);
-    const key3d = this.models.proof_key.clone();
-    key3d.scale.setScalar(0.8);
-    key3d.position.set(mw / 2 + 1.0, 0, mh / 2 - 0.4);
-    this.scene.add(key3d);
+    // Window light lies on the desk and mat, under the print, so the photo's own colours stay true.
+    const pane = (kind: 'sun' | 'shade', opacity: number, blending: THREE.Blending, y: number) => {
+      const m = new THREE.Mesh(
+        new THREE.PlaneGeometry(13, 13),
+        new THREE.MeshBasicMaterial({ map: windowTexture(kind), transparent: true, blending, depthWrite: false, opacity }),
+      );
+      m.rotation.x = -Math.PI / 2;
+      m.position.set(-0.6, y, -0.4);
+      m.renderOrder = -3;
+      this.scene.add(m);
+    };
+    pane('shade', 0.26, THREE.NormalBlending, 0.0012);
+    pane('sun', 0.2, THREE.AdditiveBlending, 0.0016);
+
+    const props = this.models.props;
+    const put = (name: string, x: number, y: number, z: number, ry = 0, scale = 1) => {
+      const src = props.getObjectByName(name);
+      if (!src) return;
+      const o = src.clone();
+      o.position.set(x, y + o.position.y * scale, z);
+      o.rotation.y += ry;
+      o.scale.multiplyScalar(scale);
+      this.scene.add(o);
+    };
+    const top = -mh / 2;
+    const right = mw / 2;
+    const edge = this.printW / 2;
+    // on the mat, in the clear strip to the right of the print
+    put('Tape', edge + 0.7, 0, -0.5, 0.3, 0.7);
+    put('Weight', edge + 0.62, 0, 0.2, 0, 0.75);
+    put('Film', edge + 0.9, 0, 0.75, 0, 0.8);
+    // around the mat, on the desk
+    put('Mug', right + 0.5, -0.03, -0.75, -0.5, 0.95);
+    put('Ink', right + 0.5, -0.03, 0.15, 0.4);
+    put('Notebook', right + 1.45, -0.03, 1.2, -0.22);
+    put('ArchiveBox', -right - 1.15, -0.03, 0.55, 0.16);
+    put('FilmLying', right + 0.45, -0.03, 1.15, 0.7);
+    put('Film', -right - 0.5, -0.03, top + 0.55, 0, 1);
   }
 
   private planarUV(geo: THREE.BufferGeometry, w: number, h: number, mirror = false) {
@@ -403,14 +460,15 @@ export class Bench {
     x.shadowBlur = 6;
     x.fillRect(sx, sy, sw, sh);
     x.shadowBlur = 0;
-    x.fillStyle = PALETTE.coral;
-    x.fillRect(sx, sy, sw, Math.max(4, sh * 0.03));
+    // two strips of tape at the top corners
+    x.fillStyle = 'rgba(232,196,128,0.85)';
+    for (const tx of [sx + sw * 0.08, sx + sw * 0.78]) x.fillRect(tx, sy - sh * 0.035, sw * 0.14, sh * 0.07);
     const ed = this.wb.ed;
     const fs = Math.max(10, Math.round(sh * 0.062));
-    x.fillStyle = '#26232b';
-    x.font = `600 ${Math.round(fs * 1.1)}px Jost, system-ui, sans-serif`;
+    x.fillStyle = '#3b2418';
+    x.font = `${Math.round(fs * 1.25)}px "Lilita One", sans-serif`;
     x.fillText('THE DAYPRINT ARCHIVE', sx + fs, sy + fs * 2.2);
-    x.font = `500 ${Math.round(fs * 0.8)}px "IBM Plex Mono", ui-monospace, monospace`;
+    x.font = `${Math.round(fs * 0.8)}px "Special Elite", monospace`;
     x.fillStyle = '#6b6570';
     x.fillText(`ACCESSION ${ed.id.toUpperCase()}`, sx + fs, sy + fs * 3.4);
     const lines = [
@@ -419,11 +477,11 @@ export class Bench {
       ['Note', ed.slip.clue],
     ];
     let yy = sy + fs * 5;
-    x.font = `400 ${Math.round(fs * 0.85)}px "IBM Plex Mono", ui-monospace, monospace`;
+    x.font = `${Math.round(fs * 0.85)}px "Special Elite", monospace`;
     for (const [label, text] of lines) {
       x.fillStyle = '#8b8490';
       x.fillText(label!.toUpperCase(), sx + fs, yy);
-      x.fillStyle = '#26232b';
+      x.fillStyle = '#3b2418';
       yy = this.wrap(x, text!, sx + fs * 6, yy, sw - fs * 7, fs * 1.15);
       yy += fs * 0.6;
     }
@@ -610,21 +668,20 @@ export class Bench {
     if (this.rigModel) this.rig.remove(this.rigModel);
     this.rigModel = null;
     if (tool) {
-      const src = this.models[TOOL_MODEL[tool]];
-      const inner = src.clone();
+      const inner = this.models[TOOL_MODEL[tool]].clone();
+      // the tool's shadow on the print is drawn as a soft blob instead
+      inner.traverse((o) => (o.castShadow = false));
       const holder = new THREE.Group();
-      if (tool === 'tweezers') {
-        inner.rotation.x = -Math.PI / 2;
-        inner.position.y = 0.36;
-      }
       holder.add(inner);
-      const scale = tool === 'bulb' ? 0.55 : tool === 'loupe' ? 0.75 : 0.7;
-      holder.scale.setScalar(scale);
+      holder.scale.setScalar(TOOL_SCALE[tool]);
+      // models are authored grip at the origin, tip at +Y
       if (tool !== 'loupe') holder.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), TIP_DIR);
+      else holder.rotation.y = -0.6;
       this.rigModel = holder;
       this.rig.add(holder);
     }
     this.rig.visible = false;
+    this.toolShadow.visible = false;
     this.needsRender = true;
   }
 
@@ -632,30 +689,73 @@ export class Bench {
   aimTool(world: Vec2 | null, pressed: boolean) {
     if (!this.held || !this.rigModel || !world) {
       this.rig.visible = false;
+      this.toolShadow.visible = false;
       this.needsRender = true;
       return;
     }
     const p = this.imgToPlane(world[0], world[1]);
-    const local = new THREE.Vector3(p.x, THICK, p.y);
     this.printGroup.updateMatrixWorld();
-    const tip = this.printGroup.localToWorld(local);
+    const tip = this.printGroup.localToWorld(new THREE.Vector3(p.x, THICK, p.y));
     this.rigPressTarget = pressed ? 1 : 0;
-    const scale = this.rigModel.scale.x;
     if (this.held === 'loupe') {
-      this.rigTarget.copy(tip).add(new THREE.Vector3(0, 0.22, 0));
+      this.rigTarget.copy(tip).add(new THREE.Vector3(0, 0.2, 0));
     } else {
-      const len = TIP[this.held] * scale;
+      const len = TIP[this.held] * TOOL_SCALE[this.held];
       this.rigTarget.copy(tip).addScaledVector(TIP_DIR, -len);
     }
-    if (!this.rig.visible) this.rig.position.copy(this.rigTarget);
+    if (!this.rig.visible) {
+      this.rig.position.copy(this.rigTarget);
+      this.rig.position.y += 0.06;
+    }
     this.rig.visible = true;
     this.animating = Math.max(this.animating, 1);
     this.needsRender = true;
   }
 
+  /** Expanding ring of air on the print. */
+  ringFx(world: Vec2, radiusPx: number, color = '#ffffff') {
+    const p = this.imgToPlane(world[0], world[1]);
+    const mesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(1, 1),
+      new THREE.MeshBasicMaterial({ map: this.ringTex, color, transparent: true, opacity: 0.7, depthTest: false, depthWrite: false }),
+    );
+    mesh.rotation.x = -Math.PI / 2;
+    mesh.position.set(p.x, THICK + 0.012, p.y);
+    mesh.renderOrder = 9;
+    this.printGroup.add(mesh);
+    this.rings.push({ mesh, life: 1, size: radiusPx * this.k * 2.3 });
+    this.animating = Math.max(this.animating, 1);
+  }
+
+  /** Burst of sparkles for a job done well. */
+  sparkle(world: Vec2, count = 10, spread = 0.5, color = '#fff3c4') {
+    const p = this.imgToPlane(world[0], world[1]);
+    this.printGroup.updateMatrixWorld();
+    const origin = this.printGroup.localToWorld(new THREE.Vector3(p.x, THICK + 0.03, p.y));
+    for (let i = 0; i < count; i++) {
+      const mat = this.sparkMat.clone();
+      mat.color.set(color);
+      const sprite = new THREE.Sprite(mat);
+      sprite.position.copy(origin);
+      sprite.renderOrder = 20;
+      const a = Math.random() * Math.PI * 2;
+      const v = spread * (0.5 + Math.random());
+      this.scene.add(sprite);
+      this.sparks.push({ sprite, vel: new THREE.Vector3(Math.cos(a) * v, 0.5 + Math.random() * 0.7, Math.sin(a) * v), life: 0.7 + Math.random() * 0.5, size: 0.05 + Math.random() * 0.07 });
+    }
+    this.animating = Math.max(this.animating, 1);
+  }
+
+  /** Little hop of the print, for a seated tear or a stamp. */
+  bumpPrint(amount = 1) {
+    this.bump = amount;
+    this.animating = Math.max(this.animating, 1);
+  }
+
   /** Bulb squeeze plus flecks blown off the print. */
   puffFx(world: Vec2, lifted: Speck[]) {
     this.squeeze = 1;
+    this.ringFx(world, 55);
     const origin = this.imgToPlane(world[0], world[1]);
     this.printGroup.updateMatrixWorld();
     for (const s of lifted) {
@@ -690,7 +790,7 @@ export class Bench {
 
   private applyCamera() {
     const { x, y, w, h, W, H } = this.layout;
-    const tilt = (20 * Math.PI) / 180;
+    const tilt = CAM_TILT;
     const fov = this.camera.fov * (Math.PI / 180);
     const cw = this.printW + 0.34;
     const ch = (this.printH + 0.34) * Math.cos(tilt) + THICK;
@@ -753,7 +853,7 @@ export class Bench {
     const dist = this.camera.position.distanceTo(new THREE.Vector3(this.pan.x, 0, this.pan.y));
     const ppu = this.layout.H / (2 * dist * Math.tan(fov / 2));
     this.pan.x -= dxPx / ppu;
-    this.pan.y -= dyPx / ppu / Math.cos((20 * Math.PI) / 180);
+    this.pan.y -= dyPx / ppu / Math.cos(CAM_TILT);
     this.clampPan();
     this.applyCamera();
   }
@@ -832,22 +932,24 @@ export class Bench {
   }
 
   /** Renders a model to a data URL for the tool tray. */
-  iconFor(name: ModelName, size = 112): string {
+  iconFor(name: ModelName, size = 160): string {
     const rt = new THREE.WebGLRenderTarget(size, size, { samples: 4 });
     rt.texture.colorSpace = THREE.SRGBColorSpace;
     const scene = new THREE.Scene();
-    scene.add(new THREE.HemisphereLight('#dfe4ff', '#6a3a26', 1.4));
-    const key = new THREE.DirectionalLight('#fff0dc', 2.2);
+    scene.add(new THREE.HemisphereLight('#fff4e2', '#b9764a', 1.5));
+    const key = new THREE.DirectionalLight('#fff0dc', 2.0);
     key.position.set(-2, 4, 3);
     scene.add(key);
     const obj = this.models[name].clone();
     const holder = new THREE.Group();
     holder.add(obj);
-    // Stand the long axis upright (glTF turns Blender's +Y into -Z), then lean it.
-    const raw = new THREE.Box3().setFromObject(obj).getSize(new THREE.Vector3());
-    if (name !== 'loupe' && raw.z > raw.y && raw.z > raw.x) obj.rotation.x = Math.PI / 2;
-    if (name !== 'loupe') holder.rotation.z = -Math.PI / 4;
-    else holder.rotation.x = Math.PI / 3;
+    if (name === 'loupe') {
+      holder.rotation.x = Math.PI / 2.4;
+      holder.rotation.z = -0.5;
+    } else {
+      holder.rotation.z = -Math.PI / 4.5;
+      holder.rotation.x = 0.25;
+    }
     scene.add(holder);
     const box = new THREE.Box3().setFromObject(holder);
     const c = box.getCenter(new THREE.Vector3());
@@ -898,7 +1000,9 @@ export class Bench {
     const ty = (this.tilt.y * Math.PI) / 180;
     this.printGroup.rotation.set(tx, 0, ty + this.flip * Math.PI);
     const reach = Math.max(Math.abs(Math.sin(tx)) * this.printH, Math.abs(Math.sin(ty)) * this.printW) / 2;
-    this.printGroup.position.y = 0.004 + reach + Math.sin(this.flip * Math.PI) * this.printW * 0.5;
+    this.bump = ease(this.bump, 0, 9);
+    const hop = Math.sin(Math.min(1, this.bump) * Math.PI) * 0.05;
+    this.printGroup.position.y = 0.004 + reach + hop + Math.sin(this.flip * Math.PI) * this.printW * 0.5;
 
     // fragments lift, shadows follow on the mat
     for (const f of this.frags) {
@@ -917,15 +1021,71 @@ export class Bench {
       (f.dustShadow.material as THREE.MeshBasicMaterial).opacity = Math.min(0.7, 0.35 + (rake - 1) * 0.06);
     }
 
-    // held tool
+    // held tool: follows tightly, leans into the motion, dips when pressed
     if (this.rig.visible) {
-      this.rigPress = ease(this.rigPress, this.rigPressTarget, 18);
-      const hover = (1 - this.rigPress) * 0.07;
+      this.rigPress = ease(this.rigPress, this.rigPressTarget, 20);
+      const hover = (1 - this.rigPress) * (this.held === 'loupe' ? 0.02 : 0.085);
       const target = this.rigTarget.clone().add(new THREE.Vector3(0, hover, 0));
+      const before = this.rig.position.clone();
       if (this.rig.position.distanceToSquared(target) > 1e-7) moving = true;
-      this.rig.position.lerp(target, Math.min(1, dt * 22));
+      this.rig.position.lerp(target, Math.min(1, dt * 34));
+      const v = this.rig.position.clone().sub(before).divideScalar(Math.max(dt, 1e-3));
+      this.rigVel.lerp(v, Math.min(1, dt * 12));
+      if (this.rigVel.lengthSq() > 1e-5) moving = true;
+      this.rig.rotation.set(THREE.MathUtils.clamp(this.rigVel.z * 0.12, -0.3, 0.3), 0, THREE.MathUtils.clamp(-this.rigVel.x * 0.12, -0.3, 0.3));
       this.squeeze = ease(this.squeeze, 0, 9);
-      if (this.rigModel) this.rigModel.children[0]!.scale.set(1 + this.squeeze * 0.12, 1 - this.squeeze * 0.2, 1 + this.squeeze * 0.12);
+      const inner = this.rigModel?.children[0];
+      if (inner) inner.scale.set(1 + this.squeeze * 0.16, 1 - this.squeeze * 0.14, 1 + this.squeeze * 0.16);
+      // soft shadow under the tool, sliding out as it lifts
+      if (this.held && this.held !== 'loupe') {
+        const len = TIP[this.held] * TOOL_SCALE[this.held];
+        const tipNow = this.rig.position.clone().addScaledVector(TIP_DIR, len);
+        const lift = Math.max(0, tipNow.y - THICK);
+        const dir = new THREE.Vector2(-TIP_DIR.x, -TIP_DIR.z).normalize();
+        const sl = len * 0.95;
+        const wid = this.held === 'bulb' ? 0.3 : this.held === 'brush' ? 0.16 : 0.09;
+        this.toolShadow.visible = true;
+        this.toolShadow.scale.set(sl, wid + lift * 0.5, 1);
+        this.toolShadow.position.set(tipNow.x + dir.x * sl * 0.5 + lift * 0.7, this.printGroup.position.y + THICK + 0.004, tipNow.z + dir.y * sl * 0.5 + lift * 0.5);
+        this.toolShadow.rotation.z = -Math.atan2(dir.y, dir.x);
+        (this.toolShadow.material as THREE.MeshBasicMaterial).opacity = 0.34 - Math.min(0.14, lift * 1.4);
+      } else this.toolShadow.visible = false;
+    }
+
+    // rings of air and sparkles
+    if (this.rings.length) {
+      moving = true;
+      this.rings = this.rings.filter((r) => {
+        r.life -= dt * 2.6;
+        if (r.life <= 0) {
+          this.printGroup.remove(r.mesh);
+          r.mesh.geometry.dispose();
+          (r.mesh.material as THREE.Material).dispose();
+          return false;
+        }
+        const t = 1 - r.life;
+        r.mesh.scale.setScalar(r.size * (0.25 + 0.75 * (1 - Math.pow(1 - t, 3))));
+        (r.mesh.material as THREE.MeshBasicMaterial).opacity = r.life * 0.55;
+        return true;
+      });
+    }
+    if (this.sparks.length) {
+      moving = true;
+      this.sparks = this.sparks.filter((sp) => {
+        sp.life -= dt;
+        if (sp.life <= 0) {
+          this.scene.remove(sp.sprite);
+          sp.sprite.material.dispose();
+          return false;
+        }
+        sp.vel.y -= dt * 1.1;
+        sp.sprite.position.addScaledVector(sp.vel, dt);
+        const k = Math.min(1, sp.life * 2.5);
+        sp.sprite.scale.setScalar(sp.size * (0.4 + k));
+        sp.sprite.material.opacity = k;
+        sp.sprite.material.rotation += dt * 3;
+        return true;
+      });
     }
 
     // flying flecks
