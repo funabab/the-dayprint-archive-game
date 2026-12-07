@@ -89,13 +89,18 @@ class Game {
   private paintLocal: Vec2 | null = null;
   private lastHover: Hit | null = null;
   private panelRefresh: (() => void) | null = null;
+  private combo = 0;
+  private comboAt = 0;
+  private lastScuffPop = 0;
+  private cheered = new Set<string>();
   private refreshQueued = false;
   private warnedFixedA = false;
   private settleAnim = 0;
   private finished = false;
 
   async boot() {
-    const [init, models] = await Promise.all([api.init(), loadModels(''), document.fonts?.ready]);
+    const faces = ['Patrick Hand', 'Lilita One', 'Special Elite'].map((f) => document.fonts?.load(`16px "${f}"`).catch(() => null));
+    const [init, models] = await Promise.all([api.init(), loadModels(''), ...faces]);
     this.init = init;
     this.models = models;
     this.ui.sound.innerHTML = sound.enabled ? ICONS.sound : ICONS.mute;
@@ -137,6 +142,8 @@ class Game {
     this.ed = ed;
     this.mode = mode;
     this.results.clear();
+    this.cheered.clear();
+    this.combo = 0;
     this.finished = false;
     this.tool = 'hand';
     this.pickingSource = false;
@@ -388,6 +395,7 @@ class Game {
             this.slider('Size', 3, 26, this.brush.pen, (v) => (this.brush.pen = v)),
             reset('heal', 'Undo retouch'),
           ),
+          h('div', { class: 'row' }, h('span', { class: 'muted' }, 'Retouched'), h('div', { class: 'meter', id: 'heal-meter' }, h('span', { class: 'meter-fill', style: `width:${(1 - wb.healLeft()) * 100}%` }))),
           h('p', { class: 'panel-note' }, wb.source
             ? 'Paint over the scratch. The crosshair shows where texture is copied from: it moves with your stroke.'
             : 'Choose texture that matches what should be under the scratch, close beside it.'),
@@ -636,6 +644,7 @@ class Game {
         ),
         unknown.map((u) => h('div', { class: 'ev-card unknown' }, h('span', { class: 'ev-swatch hatch' }), h('span', { class: 'ev-body' }, h('strong', {}, `${u.label}: colour unknown`), h('span', {}, u.note)))),
       ),
+      h('div', { class: 'row' }, h('span', { class: 'muted' }, 'Filled'), h('div', { class: 'meter', id: 'tint-meter' }, h('span', { class: 'meter-fill', style: `width:${this.wb.tintCoverage(this.tintRegion) * 100}%` }))),
       h('div', { class: 'row' },
         this.slider('Size', 3, 30, this.brush.tint, (v) => (this.brush.tint = v)),
         this.slider('Strength', 0.2, 1, this.wb.tintStrength, (v) => this.wb.setTintStrength(v), 0.05),
@@ -848,8 +857,14 @@ class Game {
       case 'sweep': {
         if (!hit) break;
         const dir: Vec2 = [hit.world[0] - g.last[0], hit.world[1] - g.last[1]];
+        const scuffs = wb.scuffs;
         const swept = wb.sweep(hit.world, hit.local, 40, dir);
         if (swept.length) this.bench.puffFx(hit.world, swept);
+        if (wb.scuffs > scuffs && performance.now() - this.lastScuffPop > 500) {
+          this.lastScuffPop = performance.now();
+          this.pop(hit.world, 'scratch!', 'bad');
+        }
+        if (swept.length && wb.aliveDust() === 0) this.cheer('dust', 'Dust gone');
         if (Math.hypot(dir[0], dir[1]) > 3) sound.play('sweep');
         g.last = hit.world;
         this.bench.aimTool(hit.world, true);
@@ -920,6 +935,15 @@ class Game {
           wb.endHeal();
           this.paintLocal = null;
           this.bench.showSource(this.sourceWorld());
+          const left = wb.healLeft();
+          const fill = document.querySelector<HTMLElement>('#heal-meter .meter-fill');
+          if (fill) fill.style.width = `${(1 - left) * 100}%`;
+          if (left < 0.06) this.cheer('heal', 'Good as new!');
+        } else if (this.tool === 'tint') {
+          const cov = wb.tintCoverage(this.tintRegion);
+          const fill = document.querySelector<HTMLElement>('#tint-meter .meter-fill');
+          if (fill) fill.style.width = `${cov * 100}%`;
+          if (cov > 0.9) this.cheer(`tint${this.tintRegion}`, 'Nicely filled!');
         }
         break;
     }
@@ -985,6 +1009,8 @@ class Game {
       if (k < 1) this.settleAnim = requestAnimationFrame(step);
       else {
         sound.play('seat');
+        this.bench?.bumpPrint();
+        this.cheer('tear', 'Snap!');
         this.flash('Seated. Both features continue across the seam.', 'good');
       }
     };
@@ -997,6 +1023,14 @@ class Game {
     this.bench.puffFx(hit.world, lifted);
     this.bench.aimTool(hit.world, true);
     sound.play('puff');
+    const now = performance.now();
+    if (lifted.length) {
+      this.combo = now - this.comboAt < 1800 ? this.combo + 1 : 1;
+      this.comboAt = now;
+      sound.chime(this.combo - 1);
+      this.pop(hit.world, this.combo > 1 ? `+${lifted.length}  x${this.combo}` : `+${lifted.length}`, this.combo > 2 ? 'gold' : '');
+      if (this.wb.aliveDust() === 0) this.cheer('dust', 'Spotless!');
+    } else this.combo = 0;
     if (!lifted.length) {
       const [x, y] = hit.local;
       const m = this.wb.prep.healMask;
@@ -1105,6 +1139,7 @@ class Game {
       return;
     }
     sound.play('stamp');
+    this.bench?.bumpPrint();
     const before = kind === 'heal' ? this.wb.snapshot('heal') : null;
     const v = scoreStep(this.wb, kind, before);
     if (kind === 'tone' || kind === 'cast') this.bench?.setTilt(0, 0);
@@ -1119,7 +1154,9 @@ class Game {
   private showStamp(v: Verdict) {
     const spec = this.ed.steps.find((s) => s.kind === v.kind)!;
     const remaining = this.ed.steps.filter((s) => !this.results.has(s.kind)).length;
-    setTimeout(() => sound.play(v.stars >= 3 ? 'good' : v.stars >= 2 ? 'meh' : 'bad'), 260);
+    for (let i = 0; i < v.stars; i++) setTimeout(() => sound.play('star'), 330 + i * 250);
+    setTimeout(() => sound.play(v.stars >= 3 ? 'good' : v.stars >= 2 ? 'meh' : 'bad'), 380 + v.stars * 250);
+    if (v.stars >= 3) this.bench?.sparkle([this.wb.w / 2, this.wb.h / 2], 26, 1.3);
     const card = h('div', { class: 'stamp-card' },
       h('div', { class: `stamp s${v.stars}` }, STAMP_TITLE[v.stars]),
       h('div', { class: 'stamp-step' }, spec.label),
@@ -1209,6 +1246,26 @@ class Game {
   }
 
   /* ================================================================ overlays */
+
+  /** Floating word over a spot on the print. */
+  private pop(world: Vec2, text: string, tone = '') {
+    if (!this.bench) return;
+    const p = this.bench.project(world);
+    const r = this.bench.canvas.getBoundingClientRect();
+    const el = h('div', { class: `pop ${tone}`, style: `left:${p.x + r.left}px;top:${p.y + r.top}px` }, text);
+    $('#app').append(el);
+    setTimeout(() => el.remove(), 950);
+  }
+
+  /** One-off celebration when a job is visibly finished (before the proof grades it). */
+  private cheer(key: string, text: string) {
+    if (this.cheered.has(key) || !this.bench) return;
+    this.cheered.add(key);
+    const centre: Vec2 = [this.wb.w / 2, this.wb.h / 2];
+    this.bench.sparkle(centre, 22, 1.2);
+    this.pop(centre, text, 'gold big');
+    sound.play('sparkle');
+  }
 
   private flash(text: string, tone: 'info' | 'warn' | 'good' = 'info') {
     const el = h('div', { class: `flash ${tone}`, role: 'status' }, text);
