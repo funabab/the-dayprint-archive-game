@@ -1,5 +1,6 @@
 import type { InitResponse } from '../shared/api';
-import { EDITIONS, findEdition, formatEventDate, formatMonthDay, LAB, UNIDENTIFIED } from '../shared/editions';
+import { CATALOG, editionForDay, findEntry, formatFullDate, formatMonthDay, LAB, STEP, UNIDENTIFIED, utcDay } from '../shared/editions';
+import type { Entry } from '../shared/editions';
 import type { Edition, PlayResult, StepKind, StepResult, StepSpec, Vec2 } from '../shared/types';
 import { sound } from './audio';
 import { loadImage } from './engine/damage';
@@ -10,7 +11,7 @@ import { loadModels, type ModelName } from './scene/assets';
 import { Bench, type HeldTool, type Hit } from './scene/bench';
 import { $, h, ICONS, starRow } from './ui/dom';
 import { renderResult } from './ui/result';
-import { api, keptPrint, practice, soundPref, toast } from './platform';
+import { api, keptPrint, loadEdition, onReddit, practice, soundPref, toast } from './platform';
 import type * as THREE from 'three';
 
 type Mode = 'daily' | 'practice' | 'lab';
@@ -117,6 +118,8 @@ class Game {
   /** The faults ticked on the draft work order, in the order they were ticked. */
   private draft: StepKind[] = [];
   private diagnosis: StepResult | null = null;
+  /** Working blind: the gauges stay off the bench for this print, chosen on the work order. */
+  private blind = false;
 
   async boot() {
     const faces = ['Patrick Hand', 'Lilita One', 'Special Elite'].map((f) => document.fonts?.load(`16px "${f}"`).catch(() => null));
@@ -149,10 +152,12 @@ class Game {
     for (const el of [this.root, $('#topbar'), this.ui.dock]) relayout.observe(el);
 
     const params = new URLSearchParams(location.search);
-    const asked = findEdition(params.get('edition'));
+    const asked = findEntry(params.get('edition'));
     const mode = (params.get('mode') as Mode | null) ?? (asked?.lab ? 'lab' : asked && asked.id !== init.editionId ? 'practice' : 'daily');
-    const ed = asked ?? findEdition(init.editionId) ?? EDITIONS[0]!;
+    const ed = await loadEdition((asked ?? findEntry(init.editionId) ?? CATALOG[0]!).id);
     if (mode === 'daily' && init.result) {
+      // already filed: the server has released this print's record
+      if (init.record) ed.record = init.record;
       await this.start(ed, 'daily');
       await this.showPreviousResult(init.result);
       return;
@@ -175,6 +180,8 @@ class Game {
     this.order = mode === 'lab' ? ed.steps : [];
     this.draft = [];
     this.diagnosis = null;
+    this.blind = false;
+    this.root.classList.remove('blind');
     this.tool = 'hand';
     this.pickingSource = false;
     this.tintRegion = 0;
@@ -199,8 +206,8 @@ class Game {
     });
     this.wb.refresh();
     this.bindPointers(this.bench.canvas);
-    this.ui.title.textContent = mode === 'lab' ? ed.title : UNIDENTIFIED;
-    this.ui.date.textContent = mode === 'lab' ? 'Tool lab' : `${formatMonthDay(ed.eventDate)}, year unknown`;
+    this.ui.title.textContent = mode === 'lab' ? (ed.title ?? '') : UNIDENTIFIED;
+    this.ui.date.textContent = mode === 'lab' ? 'Tool lab' : `${formatMonthDay(ed.day)}, year unknown`;
     this.ui.origin.textContent = mode === 'daily' ? ed.origin : mode === 'practice' ? 'Practice copy' : 'Practice sheet';
     this.root.dataset.mode = mode;
     this.renderTray();
@@ -641,7 +648,7 @@ class Game {
     const lamp = h('span', { class: 'lv-lamp' });
     this.ui.panel.replaceChildren(
       pad,
-      h('div', { class: 'lv-side' }, h('div', { class: 'gauge' }, h('span', {}, 'Grey patches'), swatch), lamp),
+      h('div', { class: 'lv-side' }, h('div', { class: 'gauge patch' }, h('span', {}, 'Grey patches'), swatch), lamp),
       resetBtn,
     );
     this.panelRefresh = () => {
@@ -1265,7 +1272,7 @@ class Game {
       this.positionNote();
     };
     const card = h('div', { class: 'note-card' },
-      h('div', { class: 'kicker' }, ed.lab ? `Practice sheet ${ed.id}` : `Received ${formatMonthDay(ed.eventDate)} · year unknown`),
+      h('div', { class: 'kicker' }, ed.lab ? `Practice sheet ${ed.id}` : `Received ${formatMonthDay(ed.day)} · year unknown`),
       h('h2', {}, 'Note with the print'),
       this.noteRows([['Medium', ed.slip.medium], ['Condition', ed.slip.copy], ['Note', ed.slip.clue]]),
       h('button', { class: 'btn primary', onclick: close }, 'Close'),
@@ -1386,11 +1393,22 @@ class Game {
       sign.disabled = this.draft.length === 0;
     };
     paint();
+    const blind = h('button', {
+      class: `wo-blind ${this.blind ? 'on' : ''}`,
+      'aria-pressed': String(this.blind),
+      onclick: () => {
+        this.blind = !this.blind;
+        sound.play(this.blind ? 'tap' : 'tick');
+        blind.classList.toggle('on', this.blind);
+        blind.setAttribute('aria-pressed', String(this.blind));
+      },
+    }, h('span', { class: 'wo-num' }), h('span', { class: 'wo-text' }, h('strong', {}, 'Work blind'), h('span', {}, 'No gauges on the bench: trust your eye, earn a stamp.')));
     const card = h('div', { class: 'wo-card', role: 'dialog', 'aria-label': 'Write the work order' },
       h('div', { class: 'kicker' }, 'Work order'),
       h('h2', {}, 'What is wrong with it?'),
       h('p', { class: 'wo-lead' }, 'List the faults you found on the print. Tick them in the order you will treat them: that order is binding. A missed fault or a false one costs a star.'),
       rows,
+      blind,
       h('div', { class: 'wo-actions' },
         h('button', { class: 'btn ghost', onclick: () => (sound.play('tap'), this.ui.overlay.replaceChildren()) }, 'Back'),
         sign,
@@ -1416,6 +1434,7 @@ class Game {
           ].filter(Boolean).join(' ');
     this.diagnosis = { kind: 'diagnose', stars, note };
     this.order = [...picked, ...missed];
+    this.root.classList.toggle('blind', this.blind);
     sound.play('stamp');
     for (let i = 0; i < stars; i++) setTimeout(() => sound.play('star'), 330 + i * 250);
     const card = h('div', { class: 'stamp-card' },
@@ -1455,7 +1474,7 @@ class Game {
     range.addEventListener('input', () => (sound.play('tick'), set(Number(range.value))));
     const nudge = (d: number, label: string) => h('button', { class: 'btn ghost yr-nudge', 'aria-label': `${d > 0 ? 'Later' : 'Earlier'} by ${Math.abs(d)}`, onclick: () => (sound.play('tick'), set(year + d)) }, label);
     const card = h('div', { class: 'intro-card yr-card', role: 'dialog', 'aria-label': 'Date the print' },
-      h('div', { class: 'kicker' }, `Received ${formatMonthDay(this.ed.eventDate)}, year unknown`),
+      h('div', { class: 'kicker' }, `Received ${formatMonthDay(this.ed.day)}, year unknown`),
       h('h2', {}, 'Which year was it taken?'),
       h('p', {}, 'You have had it under the loupe. Within a year is three stars, within five is two, within fifteen is one.'),
       h('div', { class: 'yr-row' }, nudge(-10, '−10'), nudge(-1, '−1'), big, nudge(1, '+1'), nudge(10, '+10')),
@@ -1486,29 +1505,37 @@ class Game {
       return { kind: s.kind, stars: v.stars, note: v.note };
     });
     const steps = [...(this.diagnosis ? [this.diagnosis] : []), ...treated];
-    if (guessYear !== null) {
-      const actual = Number(this.ed.eventDate.slice(0, 4));
-      const off = Math.abs(guessYear - actual);
-      steps.push({
-        kind: 'date',
-        stars: off <= 1 ? 3 : off <= 5 ? 2 : off <= 15 ? 1 : 0,
-        note: off === 0 ? `You said ${guessYear}. Exactly right.` : `You said ${guessYear}. It was ${actual}: ${off} year${off === 1 ? '' : 's'} out.`,
-      });
-    }
-    const grade = gradeOf(steps);
-    const result: PlayResult = { editionId: this.ed.id, grade, steps, finishedAt: Date.now(), ...(guessYear !== null ? { guessYear } : {}) };
-    this.ui.title.textContent = this.ed.title;
-    this.ui.date.textContent = formatEventDate(this.ed.eventDate);
+    // The year is not in the browser. The guess goes to the server, which grades it and releases the print's record.
+    const filed = (): PlayResult => ({ editionId: this.ed.id, grade: gradeOf(steps), steps, finishedAt: Date.now(), ...(guessYear !== null ? { guessYear } : {}), ...(this.blind ? { blind: true } : {}) });
     const images = this.comparisonImages(true);
+    let result = filed();
     let streak = null;
     let stats = null;
     if (this.mode === 'daily') {
       const r = await api.submit(result, this.init.playDay);
+      result = r.result;
       streak = r.streak;
       stats = r.stats;
       this.init.result = r.result;
+      this.init.record = r.record;
+      if (r.record) this.ed.record = r.record;
       if (images.yours) keptPrint.save(this.ed.id, images.yours);
-    } else practice.record(this.ed.id, grade);
+    } else {
+      if (this.mode === 'practice') {
+        const r = await api.reveal(this.ed.id, guessYear);
+        if (r) {
+          this.ed.record = r.record;
+          this.init.known[this.ed.id] = { year: r.record.year, title: r.record.title };
+          if (r.date) steps.push(r.date);
+        }
+        result = filed();
+      }
+      practice.record(this.ed.id, result.grade);
+    }
+    const grade = result.grade;
+    const record = this.ed.record;
+    this.ui.title.textContent = record?.title ?? this.ed.title ?? UNIDENTIFIED;
+    if (record && this.ed.day) this.ui.date.textContent = formatFullDate(this.ed.day, record.year);
     sound.play(grade >= 2.75 ? 'fanfare' : grade >= 1.5 ? 'good' : 'meh');
     this.showResult(result, images, changes, streak, stats, false);
   }
@@ -1568,6 +1595,8 @@ class Game {
 
   /** One-off celebration when a job is visibly finished (before the proof grades it). */
   private cheer(key: string, text: string) {
+    // working blind: nothing on the bench says a step is finished
+    if (this.blind && key !== 'tear') return;
     if (this.cheered.has(key) || !this.bench) return;
     this.cheered.add(key);
     const centre: Vec2 = [this.wb.w / 2, this.wb.h / 2];
@@ -1585,8 +1614,8 @@ class Game {
 
   private showAccession() {
     const el = h('div', { class: 'accession', role: 'status' },
-      h('span', { class: 'acc-date' }, this.mode === 'lab' ? 'Tool lab' : `Received ${formatMonthDay(this.ed.eventDate)} · year unknown`),
-      h('strong', {}, this.mode === 'lab' ? this.ed.title : this.ed.invitation),
+      h('span', { class: 'acc-date' }, this.mode === 'lab' ? 'Tool lab' : `Received ${formatMonthDay(this.ed.day)} · year unknown`),
+      h('strong', {}, this.mode === 'lab' ? (this.ed.title ?? '') : this.ed.invitation),
     );
     $('#flashes').append(el);
     setTimeout(() => el.classList.add('out'), 3600);
@@ -1595,8 +1624,8 @@ class Game {
 
   private showIntro(fromHelp: boolean) {
     const card = h('div', { class: 'intro-card' },
-      h('div', { class: 'kicker' }, fromHelp ? 'How the bench works' : this.mode === 'lab' ? 'Tool lab' : `Received ${formatMonthDay(this.ed.eventDate)} · year unknown`),
-      h('h2', {}, fromHelp ? 'Restore the day’s print' : this.mode === 'lab' ? this.ed.title : this.ed.invitation),
+      h('div', { class: 'kicker' }, fromHelp ? 'How the bench works' : this.mode === 'lab' ? 'Tool lab' : `Received ${formatMonthDay(this.ed.day)} · year unknown`),
+      h('h2', {}, fromHelp ? 'Restore the day’s print' : this.mode === 'lab' ? (this.ed.title ?? '') : this.ed.invitation),
       h('ol', { class: 'intro-steps' },
         h('li', {}, h('strong', {}, 'Examine. '), 'Nobody knows what this print is or what is wrong with it. Tilt it, magnify it, read its note.'),
         h('li', {}, h('strong', {}, 'Write the work order. '), 'List the faults you found, in the order you will treat them. A careless order can undo good work.'),
@@ -1711,7 +1740,7 @@ class Game {
       this.ui.overlay.replaceChildren();
       if (this.finished && this.mode === 'daily' && this.init.result) void this.showPreviousResult(this.init.result);
     };
-    const folder = (ed: Edition, mode: Mode, i: number) => {
+    const folder = (ed: Entry, mode: Mode, i: number) => {
       const today = ed.id === this.init.editionId && mode !== 'lab';
       const score = best[ed.id];
       const note = today
@@ -1719,8 +1748,11 @@ class Game {
         : score !== undefined ? `best ${score.toFixed(1)}` : 'not yet tried';
       // a print keeps its name and year to itself until the player has filed or practised it
       const known = mode === 'lab' || score !== undefined || (today && !!this.init.result);
+      // what the server has released about it: the day's record once filed, or the year and title of a practised print
+      const told = today && this.init.record ? this.init.record : this.init.known[ed.id];
+      const photo = h('img', { alt: '' }) as HTMLImageElement;
       const el = h('article', { class: `folder t${i % 3} ${today ? 'today' : ''}` },
-        h('span', { class: 'folder-tab' }, mode === 'lab' ? `Lab ${i + 1}` : known ? formatEventDate(ed.eventDate) : formatMonthDay(ed.eventDate)),
+        h('span', { class: 'folder-tab' }, mode === 'lab' ? `Lab ${i + 1}` : told ? formatFullDate(ed.day, told.year) : formatMonthDay(ed.day)),
         h('div', { class: 'folder-body' },
           h('button', {
             class: 'folder-strip',
@@ -1732,23 +1764,27 @@ class Game {
               el.classList.toggle('open', open);
               (e.currentTarget as HTMLElement).setAttribute('aria-expanded', String(open));
               if (open) well.scrollTo({ top: Math.max(0, el.offsetTop - 40), behavior: 'smooth' });
+              // the photograph is fetched only when its folder is pulled up
+              if (open && !photo.src) void loadEdition(ed.id).then((full) => (photo.src = full.image.src));
             },
           },
-            h('strong', {}, known ? ed.title : UNIDENTIFIED),
+            h('strong', {}, mode === 'lab' ? ed.title : (told?.title ?? UNIDENTIFIED)),
             score !== undefined ? starRow(score, 3, 'stars small') : null,
             h('span', { class: 'folder-note' }, note),
           ),
           h('div', { class: 'folder-inside' },
-            h('div', { class: 'folder-photo' }, h('img', { src: ed.image.src, alt: '', loading: 'lazy' })),
+            h('div', { class: 'folder-photo' }, photo),
             h('div', { class: 'folder-info' },
-              h('span', { class: 'typed' }, mode === 'lab' ? 'Practice sheet' : ed.origin),
-              h('span', {}, known ? ed.steps.map((s) => s.label).join(' · ') : 'Not yet examined.'),
+              h('span', { class: 'typed' }, mode === 'lab' ? 'Practice sheet' : 'Archival photograph'),
+              h('span', {}, known ? ed.steps.map((k) => STEP[k].label).join(' · ') : 'Not yet examined.'),
               h('button', {
                 class: 'btn primary',
                 onclick: () => {
                   sound.play('paper');
                   this.ui.overlay.replaceChildren();
-                  void this.start(ed, today && !this.init.result ? 'daily' : mode).then(() => this.showAccession());
+                  void loadEdition(ed.id)
+                    .then((full) => this.start(full, today && !this.init.result ? 'daily' : mode))
+                    .then(() => this.showAccession());
                 },
               }, today && !this.init.result ? 'Play' : 'Practice'),
             ),
@@ -1757,9 +1793,20 @@ class Game {
       );
       return el;
     };
+    // the drawer holds the last two weeks of prints, and any older one the player has practised
+    const today = this.init.playDay || utcDay();
+    const prints: Entry[] = [];
+    for (let i = 0; i < 14; i++) {
+      const e = editionForDay(utcDay(new Date(Date.parse(`${today}T00:00:00Z`) - i * 86_400_000)));
+      if (!prints.includes(e)) prints.push(e);
+    }
+    for (const id of Object.keys(best)) {
+      const e = findEntry(id);
+      if (e && !e.lab && !prints.includes(e)) prints.push(e);
+    }
     const well = h('div', { class: 'cab-well' },
       h('div', { class: 'guide' }, h('span', {}, 'Prints')),
-      ...EDITIONS.map((e, i) => folder(e, 'practice', i)),
+      ...prints.map((e, i) => folder(e, 'practice', i)),
       h('div', { class: 'guide' }, h('span', {}, 'Tool lab')),
       ...LAB.map((e, i) => folder(e, 'lab', i)),
     );
@@ -1769,15 +1816,15 @@ class Game {
         h('button', { class: 'icon-btn', 'aria-label': 'Close the drawer', html: ICONS.close, onclick: close }),
       ),
       well,
-      h('div', { class: 'cab-front' }, h('span', {}, `${EDITIONS.length + LAB.length} folders`)),
+      h('div', { class: 'cab-front' }, h('span', {}, `${prints.length + LAB.length} folders`)),
     );
     this.ui.overlay.replaceChildren(h('div', { class: 'cab-sheet' }, cabinet));
   }
 }
 
-// Debug handle for local QA only.
 const game = new Game();
-(globalThis as { __dayprint?: Game }).__dayprint = game;
+// A handle for testing in the local preview. It is not set inside Reddit.
+if (!onReddit()) (globalThis as { __dayprint?: Game }).__dayprint = game;
 void game.boot().catch((err) => {
   console.error(err);
   const app = document.getElementById('app');

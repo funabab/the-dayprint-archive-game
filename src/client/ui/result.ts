@@ -1,4 +1,4 @@
-import { formatEventDate, formatMonthDay } from '../../shared/editions';
+import { formatFullDate, formatMonthDay } from '../../shared/editions';
 import type { Edition, EditionStats, LineKind, PlayResult, Streak } from '../../shared/types';
 import { sound } from '../audio';
 import { gradeLabel } from '../engine/score';
@@ -36,9 +36,9 @@ const starText = (n: number) => '★'.repeat(Math.round(n)) + '☆'.repeat(3 - M
 export const shareText = (ed: Edition, r: PlayResult) =>
   [
     // no year and no title: other players have not dated it yet
-    `The Dayprint Archive · ${formatMonthDay(ed.eventDate)}`,
+    `The Dayprint Archive · ${formatMonthDay(ed.day)}`,
     r.steps.map((s) => `${STEP_SHORT[s.kind]} ${starText(s.stars)}`).join(' · '),
-    `${gradeLabel(r.grade)} (${r.grade.toFixed(1)}/3)`,
+    `${gradeLabel(r.grade)} (${r.grade.toFixed(1)}/3)${r.blind ? ' · worked blind' : ''}`,
   ].join('\n');
 
 /**
@@ -148,6 +148,7 @@ const typed = (text: string) => {
 
 export const renderResult = (v: ResultView): HTMLElement => {
   const { ed, result } = v;
+  const rec = ed.record;
 
   const kicker = v.mode === 'daily' ? (v.previously ? 'Already filed today' : 'Filed to the archive') : v.mode === 'lab' ? 'Tool lab result' : 'Practice result';
 
@@ -188,6 +189,7 @@ export const renderResult = (v: ResultView): HTMLElement => {
         h('div', { class: 'res-kicker' }, kicker),
         h('h2', { class: 'res-ribbon' }, gradeLabel(result.grade)),
         starRow(result.grade, 3, 'stars big'),
+        result.blind ? h('div', { class: 'res-blind' }, 'Worked blind') : null,
       ),
       h(
         'div',
@@ -200,18 +202,21 @@ export const renderResult = (v: ResultView): HTMLElement => {
         v.changes.length ? h('div', { class: 'changes' }, v.changes.map((c) => h('p', {}, c))) : null,
         community,
       ),
-      h(
-        'div',
-        { class: 'record' },
-        h('div', { class: 'record-date' }, `${formatEventDate(ed.eventDate)} · ${ed.title}`),
-        typed(ed.reveal.caption),
-        h(
-          'div',
-          { class: 'record-foot' },
-          h('button', { class: 'link', onclick: () => openExternal(ed.reveal.sourceUrl) }, 'Read the record', h('span', { class: 'ico', html: ICONS.external })),
-          h('span', { class: 'credit' }, `Photo: ${ed.reveal.credit.split(' · ')[0]}`),
-        ),
-      ),
+      // the print's story: present once the server has released its record
+      rec
+        ? h(
+            'div',
+            { class: 'record' },
+            h('div', { class: 'record-date' }, ed.day ? `${formatFullDate(ed.day, rec.year)} · ${rec.title}` : rec.title),
+            typed(rec.caption),
+            h(
+              'div',
+              { class: 'record-foot' },
+              h('button', { class: 'link', onclick: () => openExternal(rec.sourceUrl) }, 'Read the record', h('span', { class: 'ico', html: ICONS.external })),
+              h('span', { class: 'credit' }, `Photo: ${rec.credit.split(' · ')[0]}`),
+            ),
+          )
+        : null,
       h(
         'div',
         { class: 'result-actions' },

@@ -12,10 +12,13 @@ import type {
   PrintResponse,
   ResultRequest,
   ResultResponse,
+  RevealRequest,
+  RevealResponse,
 } from '../../shared/api';
-import { findEdition, utcDay } from '../../shared/editions';
-import type { EditionStats, LineKind, PlayResult, Streak } from '../../shared/types';
+import { dateLine, findEntry, utcDay } from '../../shared/editions';
+import type { EditionStats, LineKind, PlayResult, StepResult, Streak } from '../../shared/types';
 import { editionFromPostData } from '../core/post';
+import { SEALED } from '../core/sealed';
 
 export const api = new Hono();
 
@@ -60,15 +63,36 @@ const PRINT_MAX = 400_000;
 
 const yesterday = (day: string) => utcDay(new Date(Date.parse(`${day}T00:00:00Z`) - 86_400_000));
 
-/** Validates the client-reported result shape and clamps every number. */
+const validYear = (v: unknown): number | null => {
+  const year = Math.round(Number(v));
+  return year >= 1800 && year <= 2100 ? year : null;
+};
+
+/** Year and title of the prints a player has practised: enough to label their folders. */
+const knownFrom = (practice: Record<string, number>): InitResponse['known'] => {
+  const known: InitResponse['known'] = {};
+  for (const id of Object.keys(practice)) {
+    const rec = SEALED[id];
+    if (rec) known[id] = { year: rec.year, title: rec.title };
+  }
+  return known;
+};
+
+/**
+ * Validates the client-reported result shape and clamps every number.
+ * The dating line is not taken from the client: the browser never has the year, so it is worked out here.
+ */
 const sanitize = (r: PlayResult, editionId: string): PlayResult | null => {
-  const ed = findEdition(editionId);
+  const ed = findEntry(editionId);
   if (!ed || !r || r.editionId !== editionId || !Array.isArray(r.steps)) return null;
   // the work order the player wrote, the treatment steps, then the year they dated it to
-  const kinds: LineKind[] = ['diagnose', ...ed.steps.map((s) => s.kind), 'date'];
-  const steps = kinds.flatMap((kind) => {
+  const kinds: LineKind[] = ['diagnose', ...ed.steps, 'date'];
+  const year = validYear(r.guessYear);
+  const actual = SEALED[editionId]?.year;
+  const steps = kinds.flatMap((kind): StepResult[] => {
+    if (kind === 'date') return year !== null && actual !== undefined ? [dateLine(year, actual)] : [];
     const found = r.steps.find((x) => x && x.kind === kind);
-    if (!found && (kind === 'diagnose' || kind === 'date')) return [];
+    if (!found && kind === 'diagnose') return [];
     return [
       {
         kind,
@@ -78,8 +102,7 @@ const sanitize = (r: PlayResult, editionId: string): PlayResult | null => {
     ];
   });
   const grade = Math.round((steps.reduce((a, s) => a + s.stars, 0) / steps.length) * 10) / 10;
-  const year = Math.round(Number(r.guessYear));
-  return { editionId, grade, steps, finishedAt: Date.now(), ...(year >= 1800 && year <= 2100 ? { guessYear: year } : {}) };
+  return { editionId, grade, steps, finishedAt: Date.now(), ...(year !== null ? { guessYear: year } : {}), ...(r.blind === true ? { blind: true } : {}) };
 };
 
 api.get('/init', async (c) => {
@@ -100,6 +123,9 @@ api.get('/init', async (c) => {
       playDay,
       username: username ?? null,
       result,
+      // the record is released only to a player who has already filed this print
+      record: result ? (SEALED[edition.id] ?? null) : null,
+      known: knownFrom(prefs.practice),
       streak,
       stats,
       prefs,
@@ -127,7 +153,7 @@ api.post('/result', async (c) => {
       readJson<Streak>(`streak:${userId}`, EMPTY_STREAK),
       readStats(edition.id),
     ]);
-    return c.json<ResultResponse>({ type: 'result', accepted: false, result: prior, streak, stats });
+    return c.json<ResultResponse>({ type: 'result', accepted: false, result: prior, record: SEALED[edition.id] ?? null, streak, stats });
   }
 
   const prev = await readJson<Streak>(`streak:${userId}`, EMPTY_STREAK);
@@ -145,7 +171,23 @@ api.post('/result', async (c) => {
     redis.hIncrBy(`stats:${edition.id}`, `d${Math.max(0, Math.min(3, Math.round(result.grade)))}`, 1),
   ]);
   const stats = await readStats(edition.id);
-  return c.json<ResultResponse>({ type: 'result', accepted: true, result, streak, stats });
+  return c.json<ResultResponse>({ type: 'result', accepted: true, result, record: SEALED[edition.id] ?? null, streak, stats });
+});
+
+/** Practice on an older print: the player's guess comes up, the record and the dating line go back. */
+api.post('/reveal', async (c) => {
+  const { userId, postData } = context;
+  const body = await c.req.json<RevealRequest>();
+  const ed = findEntry(body.editionId);
+  const record = ed ? SEALED[ed.id] : undefined;
+  if (!ed || !record) return c.json<ErrorResponse>({ status: 'error', message: 'Unknown print.' }, 404);
+  // the print of this post is the daily: its record is released by filing it, not by asking here
+  const { edition } = editionFromPostData(postData);
+  if (ed.id === edition.id && !(userId && (await redis.get(`result:${edition.id}:${userId}`)))) {
+    return c.json<ErrorResponse>({ status: 'error', message: 'File the print first.' }, 409);
+  }
+  const year = validYear(body.guessYear);
+  return c.json<RevealResponse>({ type: 'reveal', record, date: year !== null ? dateLine(year, record.year) : null });
 });
 
 api.post('/prefs', async (c) => {
@@ -156,7 +198,7 @@ api.post('/prefs', async (c) => {
   const fields: Record<string, string> = {};
   if (body.intro === true) fields.intro = '1';
   if (body.sound === 'all' || body.sound === 'sfx' || body.sound === 'off') fields.sound = body.sound;
-  const ed = findEdition(body.practice?.editionId);
+  const ed = findEntry(body.practice?.editionId);
   const grade = Number(body.practice?.grade);
   if (ed && Number.isFinite(grade)) {
     const field = `p:${ed.id}`;

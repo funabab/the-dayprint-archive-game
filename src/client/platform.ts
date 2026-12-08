@@ -1,7 +1,7 @@
 import * as devvit from '@devvit/web/client';
-import type { CommentResponse, InitResponse, Prefs, PrefsRequest, PrintResponse, ResultResponse } from '../shared/api';
-import { editionForDay, utcDay } from '../shared/editions';
-import type { EditionStats, PlayResult, Streak } from '../shared/types';
+import type { CommentResponse, InitResponse, Prefs, PrefsRequest, PrintResponse, ResultResponse, RevealResponse } from '../shared/api';
+import { dateLine, editionFileUrl, editionForDay, hydrate, utcDay } from '../shared/editions';
+import type { Edition, EditionFile, EditionStats, PlayResult, Sealed, StepResult, Streak } from '../shared/types';
 
 /**
  * Thin wrapper over Devvit client effects and the server API.
@@ -48,6 +48,35 @@ const savePrefs = (change: PrefsRequest) => {
   });
 };
 
+const loaded = new Map<string, Promise<Edition>>();
+
+/** Fetches a print's data file (once) and makes it ready for the bench. */
+export const loadEdition = (id: string): Promise<Edition> => {
+  let p = loaded.get(id);
+  if (!p) {
+    p = fetch(editionFileUrl(id)).then(async (r) => {
+      if (!r.ok) throw new Error(`No print ${id}`);
+      const file: EditionFile = await r.json();
+      return hydrate(file);
+    });
+    p.catch(() => loaded.delete(id));
+    loaded.set(id, p);
+  }
+  return p;
+};
+
+/**
+ * The sealed records, for the local preview only. On Reddit the browser never has them: the server
+ * releases one print's record when the player files it. The preview's dev server stands in for that.
+ */
+let sealedLocal: Promise<Record<string, Sealed>> | null = null;
+const localRecords = (): Promise<Record<string, Sealed>> =>
+  (sealedLocal ??= fetch('/__sealed.json')
+    .then((r) => (r.ok ? (r.json() as Promise<Record<string, Sealed>>) : {}))
+    .catch(() => ({})));
+
+const meanStars = (steps: StepResult[]) => Math.round((steps.reduce((a, s) => a + s.stars, 0) / steps.length) * 10) / 10;
+
 const emptyStats = (): EditionStats => ({ plays: 0, average: 0, distribution: [0, 0, 0, 0] });
 
 const yesterday = (day: string) => utcDay(new Date(Date.parse(`${day}T00:00:00Z`) - 86_400_000));
@@ -79,13 +108,22 @@ export const api = {
       const params = new URLSearchParams(location.search);
       const day = params.get('day') ?? utcDay();
       const editionId = params.get('edition') ?? editionForDay(day).id;
+      const records = await localRecords();
+      const result = local.get<PlayResult | null>(`result:${editionId}`, null);
+      const known: InitResponse['known'] = {};
+      for (const id of Object.keys(prefs.practice)) {
+        const rec = records[id];
+        if (rec) known[id] = { year: rec.year, title: rec.title };
+      }
       return {
         type: 'init',
         postId: null,
         editionId,
         playDay: day,
         username: null,
-        result: local.get<PlayResult | null>(`result:${editionId}`, null),
+        result,
+        record: result ? (records[editionId] ?? null) : null,
+        known,
         streak: local.get<Streak>('streak', { current: 0, best: 0, lastDay: null }),
         stats: local.get<EditionStats>(`stats:${editionId}`, emptyStats()),
         prefs,
@@ -104,22 +142,47 @@ export const api = {
       if (!r.ok) throw new Error(String(r.status));
       return (await r.json()) as ResultResponse;
     } catch {
+      const record = (await localRecords())[result.editionId] ?? null;
       const prior = local.get<PlayResult | null>(`result:${result.editionId}`, null);
       if (prior) {
         return {
           type: 'result',
           accepted: false,
           result: prior,
+          record,
           streak: local.get<Streak>('streak', { current: 0, best: 0, lastDay: null }),
           stats: local.get<EditionStats>(`stats:${result.editionId}`, emptyStats()),
         };
+      }
+      // as the server does: the dating line is worked out from the sealed year, then the grade
+      if (record && result.guessYear !== undefined) {
+        const steps = [...result.steps.filter((s) => s.kind !== 'date'), dateLine(result.guessYear, record.year)];
+        result = { ...result, steps, grade: meanStars(steps) };
       }
       const streak = nextStreak(local.get<Streak>('streak', { current: 0, best: 0, lastDay: null }), playDay);
       const stats = addToStats(local.get<EditionStats>(`stats:${result.editionId}`, emptyStats()), result.grade);
       local.set(`result:${result.editionId}`, result);
       local.set('streak', streak);
       local.set(`stats:${result.editionId}`, stats);
-      return { type: 'result', accepted: true, result, streak, stats };
+      return { type: 'result', accepted: true, result, record, streak, stats };
+    }
+  },
+
+  /** Practice on an older print: sends the guess, gets the print's record and the dating line back. */
+  async reveal(editionId: string, guessYear: number | null): Promise<{ record: Sealed; date: StepResult | null } | null> {
+    try {
+      if (!onReddit()) throw new Error('local');
+      const r = await fetch('/api/reveal', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ editionId, guessYear }),
+      });
+      if (!r.ok) return null;
+      const { record, date } = (await r.json()) as RevealResponse;
+      return { record, date };
+    } catch {
+      const record = (await localRecords())[editionId];
+      return record ? { record, date: guessYear !== null ? dateLine(guessYear, record.year) : null } : null;
     }
   },
 

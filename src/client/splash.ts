@@ -1,14 +1,13 @@
-import { EDITIONS, findEdition, formatEventDate } from '../shared/editions';
-import type { Edition, StepKind, Vec2 } from '../shared/types';
+import { CATALOG, findEntry, formatFullDate, leadFault } from '../shared/editions';
+import type { StepKind, Vec2 } from '../shared/types';
 import { drawFleck, loadImage, prepare, type Prepared } from './engine/damage';
 import { gradeLabel } from './engine/score';
 import { ctx2d, makeCanvas } from './engine/raster';
-import { api, expand, onReddit } from './platform';
+import { api, expand, loadEdition, onReddit } from './platform';
 
 const $ = (id: string) => document.getElementById(id)!;
 
-/** How a poster looks follows the print's main fault: the first of these it has. */
-const LEAD: StepKind[] = ['tear', 'colorize', 'cast', 'tone', 'heal', 'dust'];
+/** How a poster looks follows the print's main fault. */
 const POSTER: Record<StepKind, { style: 'tear' | 'cast' | 'colorize' | 'tone' | 'plain'; head: string }> = {
   tear: { style: 'tear', head: 'Put this photo back together.' },
   colorize: { style: 'colorize', head: 'What colour was it, really?' },
@@ -18,9 +17,7 @@ const POSTER: Record<StepKind, { style: 'tear' | 'cast' | 'colorize' | 'tone' | 
   dust: { style: 'plain', head: 'Dust off a piece of history.' },
 };
 
-const shortDay = (iso: string) => new Date(`${iso}T00:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
-
-const leadOf = (ed: Edition): StepKind => LEAD.find((k) => ed.steps.some((s) => s.kind === k)) ?? 'dust';
+const shortDay = (md: string) => new Date(`2024-${md}T00:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
 
 /** The photograph alone (no control strip), damaged or clean, with its loose dust. */
 const photo = (prep: Prepared, data: ImageData, dust: boolean) => {
@@ -96,14 +93,17 @@ const drawSplit = (out: HTMLCanvasElement, damaged: HTMLCanvasElement, clean: HT
 
 const boot = async () => {
   const init = await api.init();
-  const ed = findEdition(init.editionId) ?? EDITIONS[0]!;
+  const entry = findEntry(init.editionId) ?? CATALOG[0]!;
+  const ed = await loadEdition(entry.id);
   const card = $('card');
-  const poster = POSTER[leadOf(ed)];
+  const poster = POSTER[leadFault(entry.steps)];
   card.dataset.style = poster.style;
   // the year and the subject stay hidden until the player has filed the print
   const filed = init.result;
-  $('date').textContent = filed ? formatEventDate(ed.eventDate) : `${shortDay(ed.eventDate)} · year unknown`;
-  $('head').textContent = filed ? ed.title : poster.head;
+  // the record comes from the server, and only once this player has filed the print
+  const record = filed ? init.record : null;
+  $('date').textContent = record ? formatFullDate(ed.day, record.year) : `${shortDay(ed.day)} · year unknown`;
+  $('head').textContent = record ? record.title : poster.head;
   const go = $('go') as HTMLButtonElement;
   if (filed) go.textContent = 'Result';
   const streak = $('streak');
@@ -155,7 +155,7 @@ const boot = async () => {
   fit();
   new ResizeObserver(fit).observe($('stage'));
   canvas.setAttribute('role', 'img');
-  canvas.setAttribute('aria-label', `Damaged working copy: ${ed.reveal.alt}`);
+  canvas.setAttribute('aria-label', `Damaged working copy: ${ed.alt}`);
   card.classList.add('ready');
 
   // warm the cache for the bench while the poster is on screen

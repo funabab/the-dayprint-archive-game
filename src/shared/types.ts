@@ -69,14 +69,28 @@ export type StepSpec = {
   hint: string;
 };
 
-export type Edition = {
-  id: string;
-  /** Event date, ISO yyyy-mm-dd. */
-  eventDate: string;
-  /** Short title for the archive drawer. */
+/**
+ * What a print is: its year, its name and its story. This is the answer to the game, so it is kept
+ * on the server and reaches the browser only after the player has dated the print.
+ */
+export type Sealed = {
+  year: number;
   title: string;
-  /** One-line, verified accession line shown before play. */
-  dispatch: string;
+  caption: string;
+  credit: string;
+  rights: string;
+  sourceUrl: string;
+  readMoreUrl: string;
+  readMoreLabel: string;
+};
+
+export type Edition = {
+  /** An opaque key: it says nothing about the date or the subject. */
+  id: string;
+  /** Month and day the picture was taken, mm-dd. Empty for a practice sheet. */
+  day: string;
+  /** Only practice sheets carry a title in the open. */
+  title?: string;
   /** Invitation on the feed card, naming the change. */
   invitation: string;
   origin: 'Archival photograph' | 'Illustrated reconstruction';
@@ -89,18 +103,16 @@ export type Edition = {
   /** Named details for the loupe windows and tone checks. */
   details?: Landmark[];
   slip: { medium: string; copy: string; clue: string };
-  reveal: {
-    caption: string;
-    credit: string;
-    rights: string;
-    sourceUrl: string;
-    readMoreUrl: string;
-    readMoreLabel: string;
-    alt: string;
-  };
+  /** Describes the picture for screen readers without naming its year. */
+  alt: string;
+  /** The sealed record, once the server has released it. */
+  record?: Sealed;
   /** Lab fixtures are single-tool practice sheets, never official dailies. */
   lab?: boolean;
 };
+
+/** A print's data file: the edition without what the code works out (step wording, invitation). */
+export type EditionFile = Omit<Edition, 'steps' | 'invitation'> & { steps: StepKind[] };
 
 /** A line on the result: a treatment step, the work order the player wrote, or the year they dated the print to. */
 export type LineKind = StepKind | 'diagnose' | 'date';
@@ -114,6 +126,8 @@ export type PlayResult = {
   steps: StepResult[];
   /** The year the player dated the print to, when they were asked. */
   guessYear?: number;
+  /** Treated with the gauges hidden. */
+  blind?: boolean;
   finishedAt: number;
 };
 

@@ -1,7 +1,8 @@
 import { Hono } from 'hono';
 import type { UiResponse } from '@devvit/web/shared';
 import { context } from '@devvit/web/server';
-import { EDITIONS, findEdition, formatEventDate } from '../../shared/editions';
+import { CATALOG, findEntry, formatFullDate } from '../../shared/editions';
+import { SEALED } from '../core/sealed';
 import { createEditionPost, postToday } from '../core/post';
 
 export const menu = new Hono();
@@ -32,7 +33,7 @@ menu.post('/post-edition', async (c) =>
               label: 'Edition',
               type: 'select',
               required: true,
-              options: EDITIONS.map((e) => ({ label: `${formatEventDate(e.eventDate)} · ${e.title}`, value: e.id })),
+              options: CATALOG.map((e) => ({ label: `${formatFullDate(e.day, SEALED[e.id]?.year ?? 0)} · ${SEALED[e.id]?.title ?? e.id}`, value: e.id })),
             },
           ],
         },
@@ -47,7 +48,7 @@ export const forms = new Hono();
 forms.post('/edition-submit', async (c) => {
   const body = await c.req.json<{ editionId?: string[] | string }>();
   const id = Array.isArray(body.editionId) ? body.editionId[0] : body.editionId;
-  const ed = findEdition(id);
+  const ed = findEntry(id);
   if (!ed) return c.json<UiResponse>({ showToast: 'Unknown edition' }, 400);
   const post = await createEditionPost(ed);
   return c.json<UiResponse>({ navigateTo: go(post.id) }, 200);

@@ -1,4 +1,4 @@
-import type { EditionStats, PlayResult, Streak } from './types';
+import type { EditionStats, PlayResult, Sealed, StepResult, Streak } from './types';
 
 /** What the game remembers about a player between visits. Kept in Redis: browser storage does not survive an app update. */
 export type Prefs = {
@@ -24,6 +24,10 @@ export type InitResponse = {
   playDay: string;
   username: string | null;
   result: PlayResult | null;
+  /** The print's sealed record, when this player has already filed it. */
+  record: Sealed | null;
+  /** Year and title of each print the player has practised, by edition id. */
+  known: Record<string, { year: number; title: string }>;
   streak: Streak;
   stats: EditionStats;
   prefs: Prefs;
@@ -35,9 +39,15 @@ export type ResultResponse = {
   type: 'result';
   accepted: boolean;
   result: PlayResult;
+  /** Released with the result: the player has now dated the print. */
+  record: Sealed | null;
   streak: Streak;
   stats: EditionStats;
 };
+
+/** Practice on an older print: the guess goes up, the record and the dating line come back. */
+export type RevealRequest = { editionId: string; guessYear: number | null };
+export type RevealResponse = { type: 'reveal'; record: Sealed; date: StepResult | null };
 
 export type CommentRequest = { text: string };
 export type CommentResponse = { type: 'comment'; ok: boolean; message?: string };
