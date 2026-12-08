@@ -59,8 +59,14 @@ const readPrefs = async (userId: string | undefined): Promise<Prefs> => {
   return { intro: h.intro === '1', sound: s === 'all' || s === 'sfx' || s === 'off' ? s : null, practice };
 };
 
+/**
+ * Everything stored under a player's id expires 30 days after it was last written.
+ * Devvit has no account-deletion event, so expiry is how a deleted account's id leaves Redis.
+ */
+const USER_TTL = 30 * 86_400;
+
 /** A filed print is kept for this long, then Redis drops it. */
-const PRINT_TTL = 60 * 86_400;
+const PRINT_TTL = 30 * 86_400;
 const PRINT_MAX = 400_000;
 
 /** A half-finished print is kept for three days, and only if its action log is a reasonable size. */
@@ -165,6 +171,7 @@ api.post('/result', async (c) => {
   }
 
   await redis.del(`draft:${edition.id}:${userId}`);
+  await redis.expire(key, USER_TTL);
   const prev = await readJson<Streak>(`streak:${userId}`, EMPTY_STREAK);
   // Streaks count consecutive UTC days on which a daily post was filed.
   const today = playDay <= utcDay() ? playDay : utcDay();
@@ -174,6 +181,8 @@ api.post('/result', async (c) => {
     streak = { current, best: Math.max(prev.best, current), lastDay: today };
     await redis.set(`streak:${userId}`, JSON.stringify(streak));
   }
+  // an active player keeps their streak and settings: filing a print renews both
+  await Promise.all([redis.expire(`streak:${userId}`, USER_TTL), redis.expire(`prefs:${userId}`, USER_TTL)]);
   await Promise.all([
     redis.hIncrBy(`stats:${edition.id}`, 'plays', 1),
     redis.hIncrBy(`stats:${edition.id}`, 'sum10', Math.round(result.grade * 10)),
@@ -232,7 +241,10 @@ api.post('/prefs', async (c) => {
     const best = Number((await redis.hGet(key, field)) ?? 0);
     fields[field] = String(Math.max(best, Math.max(0, Math.min(3, Math.round(grade * 10) / 10))));
   }
-  if (Object.keys(fields).length) await redis.hSet(key, fields);
+  if (Object.keys(fields).length) {
+    await redis.hSet(key, fields);
+    await redis.expire(key, USER_TTL);
+  }
   return c.json<PrefsResponse>({ type: 'prefs', prefs: await readPrefs(userId) });
 });
 
