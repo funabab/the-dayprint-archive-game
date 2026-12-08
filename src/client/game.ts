@@ -526,13 +526,16 @@ class Game {
         x.fillRect(i * bw + 0.5, H - bh, bw - 1, bh);
       });
     };
-    const mark = (cls: string, label: string) => h('button', { class: `lv-mark ${cls}`, role: 'slider', 'aria-label': label });
+    const mark = (cls: string, label: string) => h('button', { class: `lv-mark ${cls}`, role: 'slider', 'aria-label': label, 'aria-valuemin': 0, 'aria-valuemax': 100 });
     const marks = { black: mark('black', 'Black point'), mid: mark('mid', 'Midtones'), white: mark('white', 'White point') };
     const track = h('div', { class: 'lv-track' }, marks.black, marks.mid, marks.white);
     const place = () => {
       marks.black.style.left = `${t.black * 100}%`;
       marks.white.style.left = `${t.white * 100}%`;
       marks.mid.style.left = `${midAt() * 100}%`;
+      for (const [el, v] of [[marks.black, t.black], [marks.white, t.white], [marks.mid, midAt()]] as const) {
+        el.setAttribute('aria-valuenow', String(Math.round(v * 100)));
+      }
     };
     const apply = (which: keyof typeof marks, at: number) => {
       if (which === 'black') t.black = Math.max(0, Math.min(0.5, at, t.white - 0.08));
@@ -599,7 +602,7 @@ class Game {
   private balancePanel(resetBtn: HTMLElement) {
     const wb = this.wb;
     const cast = { ...wb.cast };
-    const pad = h('div', { class: 'puck-pad', role: 'slider', 'aria-label': 'Colour balance', tabindex: 0 },
+    const pad = h('div', { class: 'puck-pad', role: 'slider', 'aria-label': 'Colour balance', 'aria-valuemin': 0, 'aria-valuemax': 100, tabindex: 0 },
       h('span', { class: 'axis-l' }, 'Cool'),
       h('span', { class: 'axis-r' }, 'Warm'),
       h('span', { class: 'axis-t' }, 'Green'),
@@ -610,6 +613,9 @@ class Game {
     const place = () => {
       puck.style.left = `${50 + cast.temp * 46}%`;
       puck.style.top = `${50 + cast.tint * 46}%`;
+      const side = (v: number, lo: string, hi: string) => (Math.abs(v) < 0.015 ? 'centre' : `${Math.round(Math.abs(v) * 100)} ${v < 0 ? lo : hi}`);
+      pad.setAttribute('aria-valuenow', String(Math.round(50 + cast.temp * 50)));
+      pad.setAttribute('aria-valuetext', `${side(cast.temp, 'cool', 'warm')}, ${side(cast.tint, 'green', 'pink')}`);
     };
     const setFrom = (e: PointerEvent) => {
       const r = pad.getBoundingClientRect();
@@ -1352,8 +1358,11 @@ class Game {
         onclick: () => {
           sound.play('tap');
           this.ui.overlay.replaceChildren();
-          if (remaining > 0) this.selectTool(this.defaultTool());
-          else if (this.mode === 'lab') void this.finish(null);
+          if (remaining > 0) {
+            this.selectTool(this.defaultTool());
+            // keyboard players land on the next step's first control
+            this.ui.panel.querySelector<HTMLElement>('button, [tabindex]')?.focus();
+          } else if (this.mode === 'lab') void this.finish(null);
           else this.askYear();
         },
       }, remaining === 0 && this.mode === 'lab' ? 'Finish' : 'Next'),
@@ -1383,6 +1392,8 @@ class Game {
                 if (at >= 0) this.draft.splice(at, 1);
                 else this.draft.push(f.kind);
                 paint();
+                // the rows are rebuilt: hand the focus back to the one just ticked
+                rows.querySelectorAll('button')[FAULTS.indexOf(f)]?.focus();
               },
             },
             h('span', { class: 'wo-num' }, at >= 0 ? String(at + 1) : ''),
@@ -1415,6 +1426,7 @@ class Game {
       ),
     );
     this.ui.overlay.replaceChildren(h('div', { class: 'scrim' }, card));
+    rows.querySelector('button')?.focus();
   }
 
   /** Checks the draft against the print. Faults the player missed are added at the end; false ones are struck out. */
