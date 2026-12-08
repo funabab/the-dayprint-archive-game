@@ -11,7 +11,10 @@ import { loadModels, type ModelName } from './scene/assets';
 import { Bench, type HeldTool, type Hit } from './scene/bench';
 import { $, h, ICONS, starRow } from './ui/dom';
 import { renderResult } from './ui/result';
-import { api, keptPrint, loadEdition, onReddit, practice, soundPref, toast } from './platform';
+import { api, keptPrint, loadEdition, onReddit, openExternal, practice, soundPref, toast } from './platform';
+
+/** Where a player reports a problem with a print or the game: the community's moderators. */
+const REPORT_URL = 'https://www.reddit.com/message/compose?to=r/DayprintArchive';
 import type * as THREE from 'three';
 
 type Mode = 'daily' | 'practice' | 'lab';
@@ -1698,6 +1701,7 @@ class Game {
         h('li', {}, h('strong', {}, 'Date it. '), 'Say which year it is from, then file it to reveal its story.'),
       ),
       h('p', { class: 'muted' }, 'Pinch or scroll to zoom. Damage on the working copy is simulated: the original is safe.'),
+      h('button', { class: 'link', onclick: () => openExternal(REPORT_URL) }, 'Report a problem'),
       h('button', {
         class: 'btn primary',
         onclick: () => {
