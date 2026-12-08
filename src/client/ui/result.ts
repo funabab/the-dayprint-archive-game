@@ -20,8 +20,8 @@ export type ResultView = {
   mode: 'daily' | 'practice' | 'lab';
   streak: Streak | null;
   stats: EditionStats | null;
-  /** Labelled comparison images, first one shown by default. */
-  images: [string, HTMLCanvasElement][];
+  /** The print as it arrived, the archive original, and the player's finished print when there is one. */
+  images: { before: HTMLCanvasElement; archive: HTMLCanvasElement; yours: HTMLCanvasElement | null };
   /** Notes from the final inspection (steps that got worse after their proof). */
   changes: string[];
   onPractice: () => void;
@@ -38,20 +38,111 @@ export const shareText = (ed: Edition, r: PlayResult) =>
     `${gradeLabel(r.grade)} (${r.grade.toFixed(1)}/3)`,
   ].join('\n');
 
+/** Before and after under one sliding divider, with the archive original a button away. */
+const compare = (v: ResultView) => {
+  const { before, archive, yours } = v.images;
+  let showArchive = !yours;
+  const after = h('div', { class: 'cmp-after' });
+  const tagL = h('span', { class: 'cmp-tag l' }, 'Before');
+  const tagR = h('span', { class: 'cmp-tag r' });
+  const box = h(
+    'div',
+    { class: 'cmp', role: 'slider', tabindex: 0, 'aria-label': 'Slide to compare before and after', 'aria-valuemin': 0, 'aria-valuemax': 100 },
+    after,
+    h('div', { class: 'cmp-clip' }, before),
+    h('div', { class: 'cmp-bar' }, h('span', { class: 'cmp-grip', html: ICONS.swipe })),
+    tagL,
+    tagR,
+  );
+  const toggle = yours
+    ? h('button', {
+        class: 'btn ghost cmp-toggle',
+        onclick: () => {
+          sound.play('paper');
+          showArchive = !showArchive;
+          paint();
+        },
+      })
+    : null;
+  const paint = () => {
+    after.replaceChildren(showArchive ? archive : (yours ?? archive));
+    tagR.textContent = showArchive ? 'Archive original' : 'Your print';
+    if (toggle) toggle.textContent = showArchive ? 'Show your print' : 'Show the archive original';
+  };
+  let at = 0.5;
+  const set = (p: number) => {
+    at = Math.max(0, Math.min(1, p));
+    box.style.setProperty('--at', `${at * 100}%`);
+    box.setAttribute('aria-valuenow', String(Math.round(at * 100)));
+  };
+  let held = -1;
+  const from = (e: PointerEvent) => {
+    const r = box.getBoundingClientRect();
+    set((e.clientX - r.left) / r.width);
+  };
+  box.addEventListener('pointerdown', (e) => {
+    held = e.pointerId;
+    try {
+      box.setPointerCapture(e.pointerId);
+    } catch {
+      /* pointer already released */
+    }
+    box.classList.remove('demo');
+    from(e);
+  });
+  box.addEventListener('pointermove', (e) => {
+    if (held === e.pointerId) from(e);
+  });
+  const drop = () => (held = -1);
+  box.addEventListener('pointerup', drop);
+  box.addEventListener('pointercancel', drop);
+  box.addEventListener('keydown', (e) => {
+    const d = e.key === 'ArrowLeft' ? -0.05 : e.key === 'ArrowRight' ? 0.05 : 0;
+    if (!d) return;
+    e.preventDefault();
+    box.classList.remove('demo');
+    set(at + d);
+  });
+  paint();
+  set(0.5);
+  // one sweep on arrival shows that the divider moves
+  box.classList.add('demo');
+  return h('div', { class: 'res-compare' }, h('div', { class: 'res-mat' }, box), toggle);
+};
+
+/** Types a caption out letter by letter. The full text holds its space from the start; a tap finishes it. */
+const typed = (text: string) => {
+  const done = h('span', {});
+  const rest = h('span', { class: 'type-rest' }, text);
+  const el = h('p', { class: 'type', title: 'Tap to finish' }, done, h('span', { class: 'type-caret' }), rest);
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    done.textContent = text;
+    rest.textContent = '';
+    return el;
+  }
+  let i = 0;
+  const finish = () => {
+    i = text.length;
+    done.textContent = text;
+    rest.textContent = '';
+    el.classList.add('done');
+  };
+  const step = () => {
+    if (i >= text.length || !el.isConnected) return finish();
+    i = Math.min(text.length, i + 2);
+    done.textContent = text.slice(0, i);
+    rest.textContent = text.slice(i);
+    if (i % 6 === 0) sound.play('tick');
+    const ch = text[i - 1];
+    window.setTimeout(step, ch === '.' || ch === ';' || ch === ':' ? 190 : ch === ',' ? 90 : 26);
+  };
+  el.addEventListener('click', finish);
+  window.setTimeout(step, 900);
+  return el;
+};
+
 export const renderResult = (v: ResultView): HTMLElement => {
   const { ed, result } = v;
-  const frame = h('div', { class: 'result-frame' });
-  const showImage = (i: number) => {
-    const entry = v.images[i];
-    if (!entry) return;
-    frame.replaceChildren(entry[1]);
-    tabs.querySelectorAll('button').forEach((b, j) => b.classList.toggle('on', j === i));
-  };
-  const tabs = h(
-    'div',
-    { class: 'seg', role: 'tablist' },
-    v.images.map(([label], i) => h('button', { role: 'tab', onclick: () => (sound.play('tap'), showImage(i)) }, label)),
-  );
 
   const statsBlock = v.stats && v.mode === 'daily'
     ? h(
@@ -86,70 +177,77 @@ export const renderResult = (v: ResultView): HTMLElement => {
         )
       : null;
 
-  const el = h(
+  const kicker = v.mode === 'daily' ? (v.previously ? 'Already filed today' : 'Filed to the archive') : v.mode === 'lab' ? 'Tool lab result' : 'Practice result';
+
+  return h(
     'section',
     { class: 'result', role: 'dialog', 'aria-label': 'Restoration filed' },
-    h(
-      'header',
-      { class: 'result-head' },
-      h('div', { class: 'kicker' }, v.mode === 'daily' ? (v.previously ? 'Already filed today' : 'Filed to the archive') : v.mode === 'lab' ? 'Tool lab result' : 'Practice result'),
-      h('h2', {}, gradeLabel(result.grade)),
-      starRow(result.grade, 3, 'stars big'),
-      h('div', { class: 'grade-num' }, `${result.grade.toFixed(1)} / 3`),
-    ),
-    v.images.length ? h('div', { class: 'result-compare' }, frame, tabs) : null,
+    compare(v),
     h(
       'div',
-      { class: 'record' },
-      h('div', { class: 'record-date' }, formatEventDate(ed.eventDate)),
-      h('h3', {}, ed.title),
-      h('p', {}, ed.reveal.caption),
-      h('p', { class: 'credit' }, ed.reveal.credit, h('br'), h('span', { class: 'muted' }, `${ed.reveal.rights} Damage on the working copy was simulated for the game.`)),
+      { class: 'res-story' },
+      h(
+        'header',
+        { class: 'res-grade' },
+        h('div', { class: 'res-kicker' }, kicker),
+        h('h2', { class: 'res-ribbon' }, gradeLabel(result.grade)),
+        starRow(result.grade, 3, 'stars big'),
+        h('div', { class: 'grade-num' }, `${result.grade.toFixed(1)} / 3`),
+      ),
       h(
         'div',
-        { class: 'links' },
-        h('button', { class: 'btn primary', onclick: () => openExternal(ed.reveal.readMoreUrl) }, ed.reveal.readMoreLabel, h('span', { class: 'ico', html: ICONS.external })),
-        h('button', { class: 'btn ghost', onclick: () => openExternal(ed.reveal.sourceUrl) }, 'Holding institution', h('span', { class: 'ico', html: ICONS.external })),
+        { class: 'res-card record' },
+        h('div', { class: 'record-date' }, formatEventDate(ed.eventDate)),
+        h('h3', {}, ed.title),
+        typed(ed.reveal.caption),
+        h(
+          'div',
+          { class: 'record-foot' },
+          h('button', { class: 'btn primary', onclick: () => openExternal(ed.reveal.sourceUrl) }, 'Read the record', h('span', { class: 'ico', html: ICONS.external })),
+          h('span', { class: 'credit' }, `Photo: ${ed.reveal.credit.split(' · ')[0]}`),
+        ),
       ),
     ),
-    h(
-      'ul',
-      { class: 'step-results' },
-      result.steps.map((s) =>
-        h('li', {}, h('div', { class: 'sr-top' }, h('strong', {}, STEP_SHORT[s.kind]), starRow(s.stars)), h('p', {}, s.note)),
-      ),
-    ),
-    v.changes.length ? h('div', { class: 'changes' }, h('strong', {}, 'Final inspection'), v.changes.map((c) => h('p', {}, c))) : null,
-    streakBlock,
-    statsBlock,
     h(
       'div',
-      { class: 'result-actions' },
-      v.mode === 'daily'
-        ? h('button', {
-            class: 'btn primary',
-            onclick: () => {
-              sound.play('tap');
-              void share(shareText(ed, result));
-            },
-          }, 'Share result')
-        : null,
-      v.mode === 'daily' && onReddit()
-        ? h('button', {
-            class: 'btn',
-            onclick: async (e: Event) => {
-              const b = e.currentTarget as HTMLButtonElement;
-              b.disabled = true;
-              const r = await api.comment(shareText(ed, result));
-              toast(r.ok ? 'Posted to the discussion' : r.message ?? 'Could not post');
-              b.disabled = r.ok;
-            },
-          }, 'Post to discussion')
-        : null,
-      h('button', { class: 'btn', onclick: () => (sound.play('tap'), v.onPractice()) }, v.mode === 'daily' ? 'Practice this print' : 'Try again'),
-      h('button', { class: 'btn ghost', onclick: () => (sound.play('tap'), v.onArchive()) }, h('span', { class: 'ico', html: ICONS.drawer }), 'Archive drawer'),
+      { class: 'res-score' },
+      h(
+        'ul',
+        { class: 'step-results' },
+        result.steps.map((s) =>
+          h('li', {}, h('div', { class: 'sr-top' }, h('strong', {}, STEP_SHORT[s.kind]), starRow(s.stars)), h('p', {}, s.note)),
+        ),
+      ),
+      v.changes.length ? h('div', { class: 'changes' }, h('strong', {}, 'Final inspection'), v.changes.map((c) => h('p', {}, c))) : null,
+      streakBlock,
+      statsBlock,
+      h(
+        'div',
+        { class: 'result-actions' },
+        v.mode === 'daily'
+          ? h('button', {
+              class: 'btn primary',
+              onclick: () => {
+                sound.play('tap');
+                void share(shareText(ed, result));
+              },
+            }, 'Share result')
+          : null,
+        v.mode === 'daily' && onReddit()
+          ? h('button', {
+              class: 'btn',
+              onclick: async (e: Event) => {
+                const b = e.currentTarget as HTMLButtonElement;
+                b.disabled = true;
+                const r = await api.comment(shareText(ed, result));
+                toast(r.ok ? 'Posted to the discussion' : r.message ?? 'Could not post');
+                b.disabled = r.ok;
+              },
+            }, 'Post to discussion')
+          : null,
+        h('button', { class: 'btn', onclick: () => (sound.play('tap'), v.onPractice()) }, v.mode === 'daily' ? 'Practice this print' : 'Try again'),
+        h('button', { class: 'btn ghost', onclick: () => (sound.play('tap'), v.onArchive()) }, h('span', { class: 'ico', html: ICONS.drawer }), 'Archive drawer'),
+      ),
     ),
   );
-  showImage(0);
-  return el;
 };
