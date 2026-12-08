@@ -39,7 +39,10 @@ const SHADOW_PROJ = new THREE.Matrix4().set(
 );
 const FLAT_MODELS: ModelName[] = ['glove', 'step_wedge', 'colour_dial'];
 
-export type HeldTool = 'bulb' | 'brush' | 'tweezers' | 'pen' | 'tint' | 'loupe' | null;
+export type HeldTool = 'bulb' | 'brush' | 'tweezers' | 'pen' | 'tint' | 'loupe' | 'glove' | null;
+
+/** Tools held flat over the print instead of pointing a tip at it. */
+const HELD_FLAT: HeldTool[] = ['loupe', 'glove'];
 
 const TOOL_MODEL: Record<Exclude<HeldTool, null>, ModelName> = {
   bulb: 'air_bulb',
@@ -48,6 +51,7 @@ const TOOL_MODEL: Record<Exclude<HeldTool, null>, ModelName> = {
   pen: 'retouch_pen',
   tint: 'tint_brush',
   loupe: 'loupe',
+  glove: 'glove',
 };
 
 /** Length from model origin to the working tip along +Y, in model units. */
@@ -58,6 +62,7 @@ const TIP: Record<Exclude<HeldTool, null>, number> = {
   pen: 1.02,
   tint: 1.04,
   loupe: 0,
+  glove: 0,
 };
 
 const PRINT_SIZE = 2;
@@ -66,7 +71,7 @@ const THICK = 0.012;
 const TIP_DIR = new THREE.Vector3(-0.6, -0.42, -0.68).normalize();
 /** Camera lean from straight-down, in radians. */
 const CAM_TILT = (16 * Math.PI) / 180;
-const TOOL_SCALE: Record<Exclude<HeldTool, null>, number> = { bulb: 0.46, brush: 0.6, tweezers: 0.85, pen: 0.62, tint: 0.62, loupe: 0.8 };
+const TOOL_SCALE: Record<Exclude<HeldTool, null>, number> = { bulb: 0.46, brush: 0.6, tweezers: 0.85, pen: 0.62, tint: 0.62, loupe: 0.8, glove: 0.62 };
 
 type Frag = {
   group: THREE.Group;
@@ -778,8 +783,8 @@ export class Bench {
       holder.add(inner);
       holder.scale.setScalar(TOOL_SCALE[tool]);
       // models are authored grip at the origin, tip at +Y
-      if (tool !== 'loupe') holder.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), TIP_DIR);
-      else holder.rotation.y = -0.6;
+      if (!HELD_FLAT.includes(tool)) holder.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), TIP_DIR);
+      else holder.rotation.y = tool === 'glove' ? 0.35 : -0.6;
       this.rigModel = holder;
       this.rig.add(holder);
     }
@@ -800,8 +805,8 @@ export class Bench {
     this.printGroup.updateMatrixWorld();
     const tip = this.printGroup.localToWorld(new THREE.Vector3(p.x, THICK, p.y));
     this.rigPressTarget = pressed ? 1 : 0;
-    if (this.held === 'loupe') {
-      this.rigTarget.copy(tip).add(new THREE.Vector3(0, 0.2, 0));
+    if (HELD_FLAT.includes(this.held)) {
+      this.rigTarget.copy(tip).add(new THREE.Vector3(0, this.held === 'glove' ? 0.12 : 0.2, 0));
     } else {
       const len = TIP[this.held] * TOOL_SCALE[this.held];
       this.rigTarget.copy(tip).addScaledVector(TIP_DIR, -len);
@@ -1385,7 +1390,7 @@ export class Bench {
     // held tool: follows tightly, leans into the motion, dips when pressed
     if (this.rig.visible) {
       this.rigPress = ease(this.rigPress, this.rigPressTarget, 20);
-      const hover = (1 - this.rigPress) * (this.held === 'loupe' ? 0.02 : 0.085);
+      const hover = (1 - this.rigPress) * (this.held === 'loupe' ? 0.02 : this.held === 'glove' ? 0.06 : 0.085);
       const target = this.rigTarget.clone().add(new THREE.Vector3(0, hover, 0));
       const before = this.rig.position.clone();
       if (this.rig.position.distanceToSquared(target) > 1e-7) moving = true;
@@ -1398,7 +1403,7 @@ export class Bench {
       const inner = this.rigModel?.children[0];
       if (inner) inner.scale.set(1 + this.squeeze * 0.16, 1 - this.squeeze * 0.14, 1 + this.squeeze * 0.16);
       // soft shadow under the tool, sliding out as it lifts
-      if (this.held && this.held !== 'loupe') {
+      if (this.held && !HELD_FLAT.includes(this.held)) {
         const len = TIP[this.held] * TOOL_SCALE[this.held];
         const tipNow = this.rig.position.clone().addScaledVector(TIP_DIR, len);
         const lift = Math.max(0, tipNow.y - THICK);
