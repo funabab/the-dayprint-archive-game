@@ -144,7 +144,61 @@ const lumaHistogram = (b: Workbench) => {
   return hist;
 };
 
-export const scoreTone = (b: Workbench): Verdict => {
+/**
+ * Tone read off the print itself: how close the grey patches are to the archive original's,
+ * against how far off they were on arrival. A small overall brightness difference is allowed,
+ * because a colour cast that is still on the print (or was just taken off) shifts it.
+ * Null when the print has no control strip.
+ */
+const toneFromPatches = (b: Workbench): Verdict | null => {
+  const lum = (p: [number, number, number]) => luma(p[0], p[1], p[2]);
+  const now = stripPatches(b, b.display.data).map(lum);
+  const was = stripPatches(b, b.prep.damaged.data).map(lum);
+  const want = stripPatches(b, b.prep.truth.data).map(lum);
+  if (!now.length || now.length !== want.length || was.length !== want.length) return null;
+  const off = (a: number[]) => {
+    let best = Infinity;
+    for (let k = 0.88; k <= 1.1201; k += 0.02) best = Math.min(best, a.reduce((sum, v, i) => sum + Math.abs(v - k * want[i]!), 0));
+    return best;
+  };
+  const e0 = off(was);
+  if (e0 < 1) return null;
+  // detail lost at either end, counted on the photograph against the original
+  const d = b.display.data;
+  const t = b.prep.truth.data;
+  const end = b.w * b.prep.photoHeight * 4;
+  let hi = 0;
+  let lo = 0;
+  let n = 0;
+  for (let i = 0; i < end; i += 16) {
+    const l = luma(d[i]!, d[i + 1]!, d[i + 2]!);
+    const lt = luma(t[i]!, t[i + 1]!, t[i + 2]!);
+    if (l >= 254 && lt < 240) hi++;
+    if (l <= 1 && lt > 14) lo++;
+    n++;
+  }
+  const clipHi = hi / Math.max(1, n);
+  const clipLo = lo / Math.max(1, n);
+  const q = 1 - off(now) / e0 - (clipHi + clipLo) * 2;
+  let stars = starsFor(q, [0.84, 0.64, 0.38]);
+  const bright = b.ed.details?.[0]?.label ?? 'the highlights';
+  let note: string;
+  if (clipHi > 0.015) {
+    stars = Math.min(stars, 1);
+    note = `Highlights clipped: ${bright.toLowerCase()} merged into flat white.`;
+  } else if (clipLo > 0.02) {
+    stars = Math.min(stars, 1);
+    note = 'Shadows crushed: detail in the dark areas went solid black.';
+  } else if (q < 0.38) note = 'The print is still flat and grey. Open up the range.';
+  else if (stars === 3) note = 'Full range restored without losing either detail.';
+  else note = 'Better, but the range is not fully open yet.';
+  return { kind: 'tone', stars, note, quality: clamp(q) };
+};
+
+/** Graded on the print as it looks; a print without a control strip falls back to the recipe. */
+export const scoreTone = (b: Workbench): Verdict => toneFromPatches(b) ?? toneFromRecipe(b);
+
+const toneFromRecipe = (b: Workbench): Verdict => {
   const fade = b.ed.damage.fade ?? { black: 0, white: 1, gamma: 1 };
   const p = b.bakedTone ?? b.tone ?? IDENTITY_TONE;
   const hist = lumaHistogram(b);
