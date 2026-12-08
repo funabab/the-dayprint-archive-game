@@ -14,6 +14,20 @@ export type Hit = {
   frag: 0 | 1;
 };
 
+/** A tool lying on the roll below the mat, picked up by clicking it. */
+export type RackTool = { key: string; model: ModelName; label: string };
+/** Desk rectangle: x0..x1 across, z0..z1 toward the player. */
+type Box = { x0: number; x1: number; z0: number; z1: number };
+type RackItem = RackTool & { obj: THREE.Group; baseY: number; lift: number; slot: Box; tag: Box; cloth: number };
+type Cloth = { box: Box; canvas: HTMLCanvasElement; tex: THREE.CanvasTexture; mesh: THREE.Mesh };
+
+const RACK_PPU = 256;
+/** Gap between the print and a tool roll, and the width of a side roll. */
+const RACK_GAP = 0.16;
+const SIDE_W = 0.68;
+/** Models authored lying flat; the rest stand along +Y and are laid down. */
+const FLAT_MODELS: ModelName[] = ['glove', 'step_wedge', 'gels'];
+
 export type HeldTool = 'bulb' | 'brush' | 'tweezers' | 'pen' | 'tint' | 'loupe' | null;
 
 const TOOL_MODEL: Record<Exclude<HeldTool, null>, ModelName> = {
@@ -102,6 +116,16 @@ export class Bench {
   private flyers: Flyer[] = [];
   private flyMesh: THREE.InstancedMesh;
   private layout = { x: 0, y: 0, w: 1, h: 1, W: 1, H: 1 };
+  private rack: RackItem[] = [];
+  private rackGroup = new THREE.Group();
+  private cloths: Cloth[] = [];
+  private rackTools: RackTool[] = [];
+  private rackSide = false;
+  private rackActive = '';
+  private rackDone = new Set<string>();
+  private rackHover: string | null = null;
+  /** Rack footprint on the desk. */
+  private rackBox: Box = { x0: 0, x1: 0, z0: 0, z1: 0 };
   private zoom = 1;
   private pan = new THREE.Vector2();
   private tilt = new THREE.Vector2();
@@ -173,6 +197,7 @@ export class Bench {
     this.scene.add(this.flyMesh);
 
     this.scene.add(this.rig);
+    this.scene.add(this.rackGroup);
 
     const blob = blobTexture(0.05);
     this.toolShadow = new THREE.Mesh(
@@ -225,7 +250,8 @@ export class Bench {
     desk.receiveShadow = true;
     this.scene.add(desk);
 
-    const mw = this.printW + 0.9;
+    // wide enough to carry a tool roll either side of the print
+    const mw = this.printW + (RACK_GAP + SIDE_W) * 2 + 0.3;
     const mh = this.printH + 0.7;
     const shape = new THREE.Shape();
     const r = 0.1;
@@ -773,12 +799,250 @@ export class Bench {
     this.animating = Math.max(this.animating, 1);
   }
 
+  /* ================================================================ tool roll */
+
+  /** Lays the given tools out on cloth rolls beside the print. */
+  setRack(tools: RackTool[], active: string, done: Iterable<string> = []) {
+    this.rackTools = tools;
+    this.rackActive = active;
+    this.rackDone = new Set(done);
+    this.buildRack();
+    this.applyCamera();
+  }
+
+  /**
+   * On a wide stage the tools lie in two short columns either side of the print,
+   * so the print keeps its height. On a tall stage they lie in one row below it.
+   */
+  private buildRack() {
+    for (const c of this.cloths) {
+      c.mesh.geometry.dispose();
+      c.tex.dispose();
+    }
+    this.rackGroup.clear();
+    this.cloths = [];
+    const tools = this.rackTools;
+    const n = tools.length;
+    const side = this.rackSide;
+    const plan: { slot: Box; tag: Box; cloth: number; turn: number }[] = [];
+    const boxes: Box[] = [];
+    if (side) {
+      const rowD = 0.46;
+      const left = Math.ceil(n / 2);
+      const column = (count: number, x0: number, turn: number, cloth: number, first: number) => {
+        if (!count) return;
+        const d = count * rowD + 0.1;
+        boxes.push({ x0, x1: x0 + SIDE_W, z0: -d / 2, z1: d / 2 });
+        for (let r = 0; r < count; r++) {
+          const z0 = -d / 2 + 0.05 + r * rowD;
+          plan[first + r] = {
+            slot: { x0: x0 + 0.04, x1: x0 + SIDE_W - 0.04, z0, z1: z0 + rowD },
+            tag: { x0: x0 + 0.1, x1: x0 + SIDE_W - 0.1, z0: z0 + rowD - 0.155, z1: z0 + rowD - 0.025 },
+            cloth,
+            turn,
+          };
+        }
+      };
+      const edge = this.printW / 2 + RACK_GAP;
+      column(left, -edge - SIDE_W, -Math.PI / 2, 0, 0);
+      column(n - left, edge, Math.PI / 2, 1, left);
+    } else {
+      const slotW = 0.37;
+      const depth = 0.84;
+      const w = n * slotW + 0.14;
+      const z0 = (this.printH + 0.7) / 2 + 0.1;
+      boxes.push({ x0: -w / 2, x1: w / 2, z0, z1: z0 + depth });
+      for (let i = 0; i < n; i++) {
+        const x0 = -w / 2 + 0.07 + i * slotW;
+        plan[i] = {
+          slot: { x0, x1: x0 + slotW, z0: z0 + 0.04, z1: z0 + depth - 0.04 },
+          tag: { x0: x0 + 0.015, x1: x0 + slotW - 0.015, z0: z0 + depth - 0.245, z1: z0 + depth - 0.105 },
+          cloth: 0,
+          turn: 0,
+        };
+      }
+    }
+    this.cloths = boxes.map((box) => {
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.round((box.x1 - box.x0) * RACK_PPU);
+      canvas.height = Math.round((box.z1 - box.z0) * RACK_PPU);
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.anisotropy = this.renderer.capabilities.getMaxAnisotropy();
+      const mesh = new THREE.Mesh(
+        new THREE.PlaneGeometry(box.x1 - box.x0, box.z1 - box.z0),
+        toon('#ffffff', { map: tex, gradientMap: groundGradient(), transparent: true }),
+      );
+      mesh.rotation.x = -Math.PI / 2;
+      mesh.position.set((box.x0 + box.x1) / 2, 0.006, (box.z0 + box.z1) / 2);
+      mesh.receiveShadow = true;
+      this.rackGroup.add(mesh);
+      return { box, canvas, tex, mesh };
+    });
+    this.rackBox = boxes.reduce(
+      (u, b) => ({ x0: Math.min(u.x0, b.x0), x1: Math.max(u.x1, b.x1), z0: Math.min(u.z0, b.z0), z1: Math.max(u.z1, b.z1) }),
+      { x0: Infinity, x1: -Infinity, z0: Infinity, z1: -Infinity },
+    );
+
+    this.rack = tools.map((t, i) => {
+      const { slot, tag, cloth, turn } = plan[i]!;
+      const pose = new THREE.Group();
+      pose.add(this.models[t.model].clone());
+      if (t.model === 'loupe') pose.rotation.y = -Math.PI / 2;
+      else if (!FLAT_MODELS.includes(t.model)) pose.rotation.x = -Math.PI / 2;
+      const obj = new THREE.Group();
+      obj.add(pose);
+      // laid toward the print, with a little disorder as if put down by hand
+      obj.rotation.y = turn + ((i * 37) % 7 - 3) * 0.03;
+      const box = new THREE.Box3().setFromObject(obj);
+      const size = box.getSize(new THREE.Vector3());
+      const c = box.getCenter(new THREE.Vector3());
+      // the tool gets the slot above its name tag
+      const availW = slot.x1 - slot.x0 - 0.06;
+      const availD = tag.z0 - slot.z0 - 0.04;
+      const sc = Math.min(availW / size.x, availD / size.z);
+      obj.scale.setScalar(sc);
+      const baseY = 0.012 - box.min.y * sc;
+      obj.position.set((slot.x0 + slot.x1) / 2 - c.x * sc, baseY, (slot.z0 + tag.z0) / 2 - c.z * sc);
+      this.rackGroup.add(obj);
+      return { ...t, obj, baseY, lift: 0, slot, tag, cloth };
+    });
+    this.drawRack();
+    this.animating = Math.max(this.animating, 1);
+    this.needsRender = true;
+  }
+
+  setRackState(active: string, done: Iterable<string>) {
+    this.rackActive = active;
+    this.rackDone = new Set(done);
+    this.drawRack();
+    this.animating = Math.max(this.animating, 1);
+    this.needsRender = true;
+  }
+
+  /** Cloth, stitching and a name tag under each tool; the tag shows what is in hand and what is proofed. */
+  private drawRack() {
+    const u = RACK_PPU;
+    this.cloths.forEach((cl, ci) => {
+      const c = cl.canvas;
+      const x = c.getContext('2d');
+      if (!x) return;
+      const W = c.width;
+      const H = c.height;
+      x.clearRect(0, 0, W, H);
+      const round = (rx: number, ry: number, rw: number, rh: number, r: number) => {
+        x.beginPath();
+        x.roundRect(rx, ry, rw, rh, r);
+      };
+      round(3, 3, W - 6, H - 6, 16);
+      x.fillStyle = '#ead8b2';
+      x.fill();
+      x.save();
+      x.clip();
+      x.globalAlpha = 0.07;
+      x.strokeStyle = '#6b4a2a';
+      x.lineWidth = 1;
+      for (let i = 0; i < W + H; i += 5) {
+        x.beginPath();
+        x.moveTo(i, 0);
+        x.lineTo(i - H, H);
+        x.stroke();
+      }
+      x.restore();
+      round(3, 3, W - 6, H - 6, 16);
+      x.lineWidth = 5;
+      x.strokeStyle = '#4a2414';
+      x.stroke();
+      round(12, 12, W - 24, H - 24, 10);
+      x.setLineDash([9, 7]);
+      x.lineWidth = 2.5;
+      x.strokeStyle = 'rgba(122,78,44,0.75)';
+      x.stroke();
+      x.setLineDash([]);
+      x.textAlign = 'center';
+      x.textBaseline = 'middle';
+      for (const t of this.rack) {
+        if (t.cloth !== ci) continue;
+        const tx = (t.tag.x0 - cl.box.x0) * u;
+        const ty = (t.tag.z0 - cl.box.z0) * u;
+        const tw = (t.tag.x1 - t.tag.x0) * u;
+        const th = (t.tag.z1 - t.tag.z0) * u;
+        const on = t.key === this.rackActive;
+        const done = this.rackDone.has(t.key);
+        round(tx, ty, tw, th, 9);
+        x.fillStyle = done ? '#bfe0b4' : on ? '#ffd24a' : '#fff7e2';
+        x.fill();
+        x.lineWidth = 3.5;
+        x.strokeStyle = '#4a2414';
+        x.stroke();
+        x.fillStyle = done ? '#2f7a40' : '#3b2418';
+        let size = 23;
+        const text = done ? `✓ ${t.label}` : t.label;
+        do {
+          x.font = `${size}px "Patrick Hand", "Comic Sans MS", cursive`;
+          size -= 1;
+        } while (x.measureText(text).width > tw - 10 && size > 11);
+        x.fillText(text, tx + tw / 2, ty + th / 2 + 1);
+      }
+      cl.tex.needsUpdate = true;
+    });
+  }
+
+  private deskPoint(clientX: number, clientY: number) {
+    this.raycaster.setFromCamera(this.ndc(clientX, clientY), this.camera);
+    const p = new THREE.Vector3();
+    return this.raycaster.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.012), p) ? p : null;
+  }
+
+  /** The tool on the roll under the pointer, if any. */
+  rackAt(clientX: number, clientY: number): string | null {
+    const p = this.deskPoint(clientX, clientY);
+    if (!p) return null;
+    return this.rack.find((t) => p.x >= t.slot.x0 && p.x <= t.slot.x1 && p.z >= t.slot.z0 && p.z <= t.slot.z1)?.key ?? null;
+  }
+
+  hoverRack(key: string | null) {
+    if (this.rackHover === key) return;
+    this.rackHover = key;
+    this.animating = Math.max(this.animating, 1);
+    this.needsRender = true;
+  }
+
+  private toScreen(v: THREE.Vector3) {
+    const r = this.canvas.getBoundingClientRect();
+    const q = v.clone().project(this.camera);
+    return { x: ((q.x + 1) / 2) * r.width, y: ((1 - q.y) / 2) * r.height };
+  }
+
+  private screenBox(x0: number, x1: number, z0: number, z1: number) {
+    const pts = [[x0, z0], [x1, z0], [x0, z1], [x1, z1]].map(([px, pz]) => this.toScreen(new THREE.Vector3(px, 0.012, pz)));
+    const xs = pts.map((q) => q.x);
+    const ys = pts.map((q) => q.y);
+    return { x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) };
+  }
+
+  /** Screen rectangle of the tool roll. */
+  rackRect() {
+    const b = this.rackBox;
+    return this.screenBox(b.x0, b.x1, b.z0, b.z1);
+  }
+
+  /** Where a tool's tip card goes: outside a side roll, above a bottom one. */
+  rackAnchor(key: string): { x: number; y: number; side: 'left' | 'right' | 'top' } | null {
+    const t = this.rack.find((r) => r.key === key);
+    if (!t) return null;
+    const midX = (t.slot.x0 + t.slot.x1) / 2;
+    const midZ = (t.slot.z0 + t.slot.z1) / 2;
+    if (!this.rackSide) return { ...this.toScreen(new THREE.Vector3(midX, 0.12, t.slot.z0)), side: 'top' };
+    const left = midX < 0;
+    return { ...this.toScreen(new THREE.Vector3(left ? t.slot.x0 - 0.07 : t.slot.x1 + 0.07, 0.02, midZ)), side: left ? 'left' : 'right' };
+  }
+
   /* ================================================================ camera / handling */
 
-  /** The screen rectangle the print is fitted into. */
+  /** Screen rectangle of the print lying flat. */
   frame() {
-    const { x, y, w, h } = this.layout;
-    return { x, y, w, h };
+    return this.screenBox(-this.printW / 2, this.printW / 2, -this.printH / 2, this.printH / 2);
   }
 
   setLayout(x: number, y: number, w: number, h: number) {
@@ -788,6 +1052,11 @@ export class Bench {
     this.renderer.setSize(W, H, false);
     this.canvas.style.width = `${W}px`;
     this.canvas.style.height = `${H}px`;
+    const side = this.layout.w / this.layout.h > 1.3;
+    if (side !== this.rackSide) {
+      this.rackSide = side;
+      if (this.rackTools.length) this.buildRack();
+    }
     this.applyCamera();
   }
 
@@ -796,17 +1065,24 @@ export class Bench {
     const tilt = CAM_TILT;
     const fov = this.camera.fov * (Math.PI / 180);
     // on a roomy screen pull back far enough to see the mat edge and the desk around it
-    const pad = w > 560 && h > 420 ? 1.25 : 0.34;
-    const cw = this.printW + pad;
-    const ch = (this.printH + pad * 0.8) * Math.cos(tilt) + THICK;
+    const roomy = w > 560;
+    const padX = roomy ? 0.7 : 0.3;
+    const padZ = roomy ? 0.8 : 0.3;
+    const has = this.rack.length > 0;
+    const zTop = -(this.printH + padZ) / 2;
+    const zBot = Math.max((this.printH + padZ) / 2, has ? this.rackBox.z1 + 0.07 : 0);
+    const hx = Math.max((this.printW + padX) / 2, has ? this.rackBox.x1 + 0.1 : 0);
+    const hz = (zBot - zTop) / 2;
+    // the framed area is the print plus the tool roll, so its centre sits below the print's
+    const cz = (zBot + zTop) / 2 / this.zoom;
+    const cw = hx * 2;
+    const ch = hz * 2 * Math.cos(tilt) + THICK;
     const tanH = Math.tan(fov / 2);
     this.camera.aspect = W / H;
     this.camera.clearViewOffset();
     // Analytic first guess, then refine by measuring the projected corners:
-    // under perspective the near edge of a tilted print looms larger.
+    // under perspective the near edge of a tilted area looms larger.
     let D = (H / (2 * tanH)) * Math.max(cw / w, ch / h);
-    const hx = cw / 2;
-    const hz = (this.printH + pad * 0.8) / 2;
     const corners = [-1, 1].flatMap((sx) => [-1, 1].flatMap((sz) => [0, THICK].map((y) => new THREE.Vector3(sx * hx, y, sz * hz))));
     const v = new THREE.Vector3();
     for (let it = 0; it < 4; it++) {
@@ -825,7 +1101,7 @@ export class Bench {
       D *= k;
     }
     const dist = D / this.zoom;
-    const target = new THREE.Vector3(this.pan.x, 0, this.pan.y);
+    const target = new THREE.Vector3(this.pan.x, 0, this.pan.y + cz);
     this.camera.position.set(target.x, target.y + dist * Math.cos(tilt), target.z + dist * Math.sin(tilt));
     this.camera.lookAt(target);
     const cx = x + w / 2;
@@ -1055,6 +1331,15 @@ export class Bench {
         this.toolShadow.rotation.z = -Math.atan2(dir.y, dir.x);
         (this.toolShadow.material as THREE.MeshBasicMaterial).opacity = 0.34 - Math.min(0.14, lift * 1.4);
       } else this.toolShadow.visible = false;
+    }
+
+    // tools on the roll rise to the pointer; the one in hand leaves its place while it is over the print
+    for (const t of this.rack) {
+      const on = t.key === this.rackActive;
+      const want = this.rackDone.has(t.key) ? 0 : t.key === this.rackHover ? 0.09 : on ? 0.05 : 0;
+      t.lift = ease(t.lift, want, 14);
+      t.obj.position.y = t.baseY + t.lift;
+      t.obj.visible = !(on && this.rig.visible);
     }
 
     // rings of air and sparkles
