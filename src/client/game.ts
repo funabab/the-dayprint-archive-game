@@ -99,6 +99,8 @@ class Game {
   private tintErase = false;
   private raked = false;
   private noteRead = false;
+  /** Phone-width stage: the tool roll carries only the current step's tools. */
+  private narrow = false;
   private pickingSource = false;
   private sourceFrag: 0 | 1 = 0;
   private lastHover: Hit | null = null;
@@ -239,6 +241,11 @@ class Game {
     this.root.style.setProperty('--top-h', `${top}px`);
     // the print and the tool roll share the stage between the hint and the dock
     this.bench.setLayout(8, top - 8, W - 16, Math.max(140, H - top - dock - 6));
+    const narrow = W < 620;
+    if (narrow !== this.narrow) {
+      this.narrow = narrow;
+      this.renderTray();
+    }
     if (this.tourAt >= 0 && this.ui.overlay.querySelector('.tour')) this.tour(this.tourAt);
   }
 
@@ -260,7 +267,10 @@ class Game {
 
   private rackKeys(): ToolKey[] {
     const keys: ToolKey[] = ['hand', 'loupe'];
-    for (const s of this.order) for (const t of STEP_TOOLS[s.kind]) if (!keys.includes(t)) keys.push(t);
+    // the order is binding, so on a phone only the step in hand is laid out and the print gets the room
+    const next = this.nextStep();
+    const steps = this.narrow ? (next ? [next] : []) : this.order;
+    for (const s of steps) for (const t of STEP_TOOLS[s.kind]) if (!keys.includes(t)) keys.push(t);
     return keys;
   }
 

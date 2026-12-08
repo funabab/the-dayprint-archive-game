@@ -996,7 +996,8 @@ export class Bench {
     const boxes: Box[] = [];
     if (side) {
       const rowD = 0.46;
-      const left = Math.ceil(n / 2);
+      // on a phone a short roll goes in one column, and the width it saves goes to the print
+      const left = this.layout.W < 620 && n <= 3 ? n : Math.ceil(n / 2);
       const column = (count: number, x0: number, turn: number, cloth: number, first: number) => {
         if (!count) return;
         const d = count * rowD + 0.1;
@@ -1240,7 +1241,11 @@ export class Bench {
     const has = this.rack.length > 0;
     const zTop = -(this.printH + padZ) / 2;
     const zBot = Math.max((this.printH + padZ) / 2, has ? this.rackBox.z1 + 0.07 : 0);
-    const hx = Math.max((this.printW + padX) / 2, has ? this.rackBox.x1 + 0.1 : 0);
+    const xR = Math.max((this.printW + padX) / 2, has ? this.rackBox.x1 + 0.1 : 0);
+    const xL = Math.min(-(this.printW + padX) / 2, has ? this.rackBox.x0 - 0.1 : 0);
+    const hx = (xR - xL) / 2;
+    // a roll on one side only pulls the framed area off the print's centre
+    const cx0 = (xR + xL) / 2 / this.zoom;
     const hz = (zBot - zTop) / 2;
     // the framed area is the print plus the tool roll, so its centre sits below the print's
     const cz = (zBot + zTop) / 2 / this.zoom;
@@ -1270,7 +1275,7 @@ export class Bench {
       D *= k;
     }
     const dist = D / this.zoom;
-    const target = new THREE.Vector3(this.pan.x, 0, this.pan.y + cz);
+    const target = new THREE.Vector3(this.pan.x + cx0, 0, this.pan.y + cz);
     this.camera.position.set(target.x, target.y + dist * Math.cos(tilt), target.z + dist * Math.sin(tilt));
     this.camera.lookAt(target);
     const cx = x + w / 2;
