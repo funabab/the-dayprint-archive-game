@@ -71,7 +71,7 @@ const THICK = 0.012;
 const TIP_DIR = new THREE.Vector3(-0.6, -0.42, -0.68).normalize();
 /** Camera lean from straight-down, in radians. */
 const CAM_TILT = (16 * Math.PI) / 180;
-const TOOL_SCALE: Record<Exclude<HeldTool, null>, number> = { bulb: 0.46, brush: 0.6, tweezers: 0.85, pen: 0.62, tint: 0.62, loupe: 0.8, glove: 0.62 };
+const TOOL_SCALE: Record<Exclude<HeldTool, null>, number> = { bulb: 0.46, brush: 0.6, tweezers: 0.85, pen: 0.62, tint: 0.62, loupe: 0.8, glove: 0.4 };
 
 type Frag = {
   group: THREE.Group;
@@ -803,7 +803,8 @@ export class Bench {
     }
     const p = this.imgToPlane(world[0], world[1]);
     this.printGroup.updateMatrixWorld();
-    const tip = this.printGroup.localToWorld(new THREE.Vector3(p.x, THICK, p.y));
+    // on a turned-over print the face that is up is the back
+    const tip = this.printGroup.localToWorld(new THREE.Vector3(p.x, this.isFlipped() ? -THICK : THICK, p.y));
     this.rigPressTarget = pressed ? 1 : 0;
     if (HELD_FLAT.includes(this.held)) {
       this.rigTarget.copy(tip).add(new THREE.Vector3(0, this.held === 'glove' ? 0.12 : 0.2, 0));
@@ -1274,6 +1275,15 @@ export class Bench {
     const ly = (1 - hit.uv.y) * this.PH - this.m;
     const world = frag === 1 && this.wb.pose ? applyPose(this.wb.pose, lx, ly) : ([lx, ly] as Vec2);
     return { local: [lx, ly], world, frag };
+  }
+
+  /** The point under the pointer on the back of a turned-over print, or null when the pointer is off the paper. */
+  pickBack(clientX: number, clientY: number): Vec2 | null {
+    if (!this.isFlipped()) return null;
+    const p = this.pickPlane(clientX, clientY);
+    if (!p) return null;
+    const [x, y] = p;
+    return x >= -this.m && x <= this.PW - this.m && y >= -this.m && y <= this.PH - this.m ? p : null;
   }
 
   /** Print-space image point under the pointer, even off the paper (for drags). */
