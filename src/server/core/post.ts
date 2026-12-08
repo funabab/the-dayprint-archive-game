@@ -29,9 +29,15 @@ export const postToday = async (force = false) => {
     }
   }
   const ed = editionForDay(day);
-  const post = await createEditionPost(ed, day);
-  await redis.set(key, post.id, { expiration: new Date(Date.now() + 3 * 86_400_000) });
-  return { created: true, postId: post.id };
+  try {
+    const post = await createEditionPost(ed, day);
+    await redis.set(key, post.id, { expiration: new Date(Date.now() + 3 * 86_400_000) });
+    return { created: true, postId: post.id };
+  } catch (error) {
+    // release the claim, or one failed attempt would block the whole day
+    if (!force) await redis.del(key);
+    throw error;
+  }
 };
 
 export const editionFromPostData = (data: unknown): { edition: Edition; playDay: string } => {
