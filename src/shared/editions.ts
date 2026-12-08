@@ -115,7 +115,7 @@ const WRIGHT_COLORIZE: Edition['colorize'] = {
   regions: [
     {
       id: 'wings',
-      label: 'Flyer wings',
+      label: 'Upper wing',
       swatch: '#efe2c4',
       hue: [30, 60],
       polygon: [
@@ -127,7 +127,7 @@ const WRIGHT_COLORIZE: Edition['colorize'] = {
         [0.285, 0.407],
       ],
       evidence: {
-        note: 'The 1903 Flyer survives at the Smithsonian. Its wings are covered in unbleached muslin, a pale cream cotton, not white paint.',
+        note: 'This aircraft survives in a museum. Its wings are covered in unbleached muslin, a pale cream cotton, not white paint.',
         source: 'Smithsonian National Air and Space Museum',
         url: 'https://airandspace.si.edu/collection-objects/1903-wright-flyer/nasm_A19610048000',
       },
@@ -153,7 +153,7 @@ const WRIGHT_COLORIZE: Edition['colorize'] = {
     },
     {
       id: 'sand',
-      label: 'Kill Devil Hills sand',
+      label: 'Sand',
       swatch: '#cdb48a',
       hue: [25, 50],
       polygon: [
@@ -189,7 +189,7 @@ const WRIGHT_COLORIZE: Edition['colorize'] = {
       ],
     },
     {
-      label: 'Wilbur Wright',
+      label: 'The man watching',
       note: 'His clothing colour is not documented. It stays as photographed.',
       polygon: [
         [0.882, 0.44],
@@ -227,7 +227,7 @@ export const EDITIONS: Edition[] = [
     slip: {
       medium: 'Gelatin silver print, working copy',
       copy: 'Torn across the mast. Game-simulated damage.',
-      clue: 'A scratch runs across the tear. Join the pieces before you retouch it.',
+      clue: 'A scratch runs across the tear and dust lies in the scratches. Join and clean before you retouch.',
     },
     reveal: ARIZONA_REVEAL,
   },
@@ -260,7 +260,7 @@ export const EDITIONS: Edition[] = [
     slip: {
       medium: 'Chromogenic colour print, faded copy',
       copy: 'Dyes have shifted warm. Game-simulated damage.',
-      clue: 'Check the neutral patches in the printed control strip.',
+      clue: 'The dyes shifted first, then the whole print faded. Undo the latest damage first. Check the grey patches.',
     },
     reveal: APOLLO_REVEAL,
   },
@@ -269,7 +269,7 @@ export const EDITIONS: Edition[] = [
     eventDate: '1903-12-17',
     title: 'First flight, Kitty Hawk',
     dispatch: 'December 17, 1903 · Kill Devil Hills, North Carolina',
-    invitation: 'Colour the Flyer from the record',
+    invitation: 'Colour it from the record',
     origin: 'Archival photograph',
     image: { src: 'editions/wright.webp', width: 1024, height: 664, mono: true },
     controlStrip: true,
@@ -287,7 +287,7 @@ export const EDITIONS: Edition[] = [
     slip: {
       medium: 'Glass-plate negative, yellowed modern print',
       copy: 'Interpretive colour study. Game-simulated damage.',
-      clue: 'Correct the yellowing and tone before you tint, or the tint will drift.',
+      clue: 'It faded first and yellowed after. Undo the latest damage first, and tint last or the tint will drift.',
     },
     reveal: WRIGHT_REVEAL,
   },
@@ -355,6 +355,12 @@ export const editionForDay = (day: string): Edition => {
   const index = Math.floor(Date.parse(`${day}T00:00:00Z`) / 86_400_000);
   return EDITIONS[((index % EDITIONS.length) + EDITIONS.length) % EDITIONS.length]!;
 };
+
+/** Month and day only: the year is what the player works out. */
+export const formatMonthDay = (iso: string): string => formatEventDate(iso).split(',')[0]!;
+
+/** What a player can be told about a print before they have dated it. */
+export const UNIDENTIFIED = 'Unidentified print';
 
 export const formatEventDate = (iso: string): string => {
   const [y, m, d] = iso.split('-').map(Number);

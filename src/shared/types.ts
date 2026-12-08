@@ -102,13 +102,18 @@ export type Edition = {
   lab?: boolean;
 };
 
-export type StepResult = { kind: StepKind; stars: number; note: string };
+/** A line on the result: a treatment step, the work order the player wrote, or the year they dated the print to. */
+export type LineKind = StepKind | 'diagnose' | 'date';
+
+export type StepResult = { kind: LineKind; stars: number; note: string };
 
 export type PlayResult = {
   editionId: string;
   /** Average stars across steps, 0..3, one decimal. */
   grade: number;
   steps: StepResult[];
+  /** The year the player dated the print to, when they were asked. */
+  guessYear?: number;
   finishedAt: number;
 };
 
