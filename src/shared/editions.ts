@@ -20,22 +20,22 @@ const STEP: Record<string, StepSpec> = {
   heal: {
     kind: 'heal',
     label: 'Retouch the scratches',
-    hint: 'Tap “Pick source” and choose clean texture right beside the damage, then paint over the scratch.',
+    hint: 'Tap clean texture right beside the damage to set the source, then paint over the scratch. The source follows the pen.',
   },
   tone: {
     kind: 'tone',
     label: 'Recover the tonal range',
-    hint: 'Open up shadows and highlights, but watch the two loupe windows: push too far and bright details merge.',
+    hint: 'The print has faded to grey. Slide the black and white markers in to the ends of the hill, and stop before detail clips.',
   },
   cast: {
     kind: 'cast',
     label: 'Neutralise the colour cast',
-    hint: 'Drag the balance puck until the grey patches in the printed control strip read neutral.',
+    hint: 'Drag the puck until the grey patches along the bottom of the print read neutral.',
   },
   colorize: {
     kind: 'colorize',
     label: 'Colour from the record',
-    hint: 'Choose an evidence card, then tint only that object. Areas marked “colour unknown” stay as photographed.',
+    hint: 'Pick a colour that has a record, then tint only that object. Hatched areas have no record: leave them as photographed.',
   },
 };
 

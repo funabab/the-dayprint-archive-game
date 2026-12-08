@@ -96,6 +96,7 @@ export class Workbench {
   private warned = new Set<string>();
   private healSnap: ImageData | null = null;
   private healOffset: Vec2 | null = null;
+  private healLast: Vec2 | null = null;
   private healCloned = new Set<number>();
   source: Vec2 | null = null;
 
@@ -412,7 +413,9 @@ export class Workbench {
     if (!this.source) return false;
     this.touch('heal');
     this.healSnap = cloneImage(this.work);
-    this.healOffset = [this.source[0] - local[0], this.source[1] - local[1]];
+    // the source keeps its distance from the pen across strokes, until a new source is picked
+    this.healOffset ??= [this.source[0] - local[0], this.source[1] - local[1]];
+    this.healLast = null;
     this.healCloned.clear();
     return true;
   }
@@ -421,6 +424,7 @@ export class Workbench {
   healDab(local: Vec2, radius: number) {
     if (!this.healSnap || !this.healOffset) return;
     const [ox, oy] = this.healOffset;
+    this.healLast = local;
     const { w, h } = this;
     const src = this.healSnap.data;
     const dst = this.work.data;
@@ -482,6 +486,9 @@ export class Workbench {
 
   endHeal() {
     this.healSnap = null;
+    // leave the source where the stroke carried it
+    if (this.healLast && this.healOffset) this.source = [this.healLast[0] + this.healOffset[0], this.healLast[1] + this.healOffset[1]];
+    this.healLast = null;
   }
 
   /** Where the clone source currently sits for a given destination (for the crosshair). */
@@ -602,6 +609,7 @@ export class Workbench {
         this.refresh();
       }
       this.source = null;
+      this.healOffset = null;
     }
   }
 
