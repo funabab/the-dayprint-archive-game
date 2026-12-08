@@ -10,7 +10,7 @@ import { loadModels, type ModelName } from './scene/assets';
 import { Bench, type HeldTool, type Hit } from './scene/bench';
 import { $, h, ICONS, starRow } from './ui/dom';
 import { renderResult } from './ui/result';
-import { api, practice, toast } from './platform';
+import { api, keptPrint, practice, toast } from './platform';
 import type * as THREE from 'three';
 
 type Mode = 'daily' | 'practice' | 'lab';
@@ -131,7 +131,7 @@ class Game {
     const ed = asked ?? findEdition(init.editionId) ?? EDITIONS[0]!;
     if (mode === 'daily' && init.result) {
       await this.start(ed, 'daily');
-      this.showPreviousResult(init.result);
+      await this.showPreviousResult(init.result);
       return;
     }
     await this.start(ed, mode);
@@ -1245,6 +1245,7 @@ class Game {
       streak = r.streak;
       stats = r.stats;
       this.init.result = r.result;
+      if (images.yours) keptPrint.save(this.ed.id, images.yours);
     } else practice.record(this.ed.id, grade);
     sound.play(grade >= 2.75 ? 'fanfare' : grade >= 1.5 ? 'good' : 'meh');
     this.showResult(result, images, changes, streak, stats, false);
@@ -1283,9 +1284,12 @@ class Game {
     this.ui.overlay.replaceChildren(h('div', { class: 'sheet' }, el));
   }
 
-  private showPreviousResult(result: PlayResult) {
+  private async showPreviousResult(result: PlayResult) {
     this.finished = true;
-    this.showResult(result, this.comparisonImages(false), [], this.init.streak, this.init.stats, true);
+    const images = this.comparisonImages(false);
+    // the print they filed earlier, if it was made on this device
+    const yours = await keptPrint.load(this.ed.id, images.archive);
+    this.showResult(result, { ...images, yours }, [], this.init.streak, this.init.stats, true);
   }
 
   /* ================================================================ overlays */
@@ -1442,7 +1446,7 @@ class Game {
     const close = () => {
       sound.play('tap');
       this.ui.overlay.replaceChildren();
-      if (this.finished && this.mode === 'daily' && this.init.result) this.showPreviousResult(this.init.result);
+      if (this.finished && this.mode === 'daily' && this.init.result) void this.showPreviousResult(this.init.result);
     };
     const folder = (ed: Edition, mode: Mode, i: number) => {
       const today = ed.id === this.init.editionId && mode !== 'lab';

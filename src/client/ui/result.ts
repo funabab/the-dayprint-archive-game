@@ -38,36 +38,38 @@ export const shareText = (ed: Edition, r: PlayResult) =>
     `${gradeLabel(r.grade)} (${r.grade.toFixed(1)}/3)`,
   ].join('\n');
 
-/** Before and after under one sliding divider, with the archive original a button away. */
+/**
+ * The player's print against the archive original, under one sliding divider.
+ * A button swaps the player's side for the print as it arrived.
+ */
 const compare = (v: ResultView) => {
   const { before, archive, yours } = v.images;
-  let showArchive = !yours;
-  const after = h('div', { class: 'cmp-after' });
-  const tagL = h('span', { class: 'cmp-tag l' }, 'Before');
-  const tagR = h('span', { class: 'cmp-tag r' });
+  let showBefore = !yours;
+  const left = h('div', { class: 'cmp-clip' });
+  const tagL = h('span', { class: 'cmp-tag l' });
   const box = h(
     'div',
-    { class: 'cmp', role: 'slider', tabindex: 0, 'aria-label': 'Slide to compare before and after', 'aria-valuemin': 0, 'aria-valuemax': 100 },
-    after,
-    h('div', { class: 'cmp-clip' }, before),
+    { class: 'cmp', role: 'slider', tabindex: 0, 'aria-label': 'Slide to compare with the archive original', 'aria-valuemin': 0, 'aria-valuemax': 100 },
+    h('div', { class: 'cmp-after' }, archive),
+    left,
     h('div', { class: 'cmp-bar' }, h('span', { class: 'cmp-grip', html: ICONS.swipe })),
     tagL,
-    tagR,
+    h('span', { class: 'cmp-tag r' }, 'Archive original'),
   );
   const toggle = yours
     ? h('button', {
-        class: 'btn ghost cmp-toggle',
+        class: 'cmp-toggle',
         onclick: () => {
           sound.play('paper');
-          showArchive = !showArchive;
+          showBefore = !showBefore;
           paint();
         },
       })
     : null;
   const paint = () => {
-    after.replaceChildren(showArchive ? archive : (yours ?? archive));
-    tagR.textContent = showArchive ? 'Archive original' : 'Your print';
-    if (toggle) toggle.textContent = showArchive ? 'Show your print' : 'Show the archive original';
+    left.replaceChildren(showBefore ? before : (yours ?? before));
+    tagL.textContent = showBefore ? 'As it arrived' : 'Your print';
+    if (toggle) toggle.textContent = showBefore ? 'Back to your print' : 'See how it arrived';
   };
   let at = 0.5;
   const set = (p: number) => {
@@ -144,40 +146,31 @@ const typed = (text: string) => {
 export const renderResult = (v: ResultView): HTMLElement => {
   const { ed, result } = v;
 
-  const statsBlock = v.stats && v.mode === 'daily'
-    ? h(
-        'div',
-        { class: 'community' },
-        h('div', { class: 'community-head' }, `${v.stats.plays} restorer${v.stats.plays === 1 ? '' : 's'} filed this print`, h('span', {}, `avg ${v.stats.average.toFixed(1)}★`)),
-        h(
-          'div',
-          { class: 'bars' },
-          v.stats.distribution.map((n, i) => {
-            const max = Math.max(1, ...v.stats!.distribution);
-            const mine = Math.round(result.grade) === i;
-            return h(
-              'div',
-              { class: `bar ${mine ? 'mine' : ''}` },
-              h('span', { class: 'bar-fill', style: `height:${Math.max(6, (n / max) * 100)}%` }),
-              h('span', { class: 'bar-label' }, `${i}★`),
-            );
-          }),
-        ),
-      )
-    : null;
+  const kicker = v.mode === 'daily' ? (v.previously ? 'Already filed today' : 'Filed to the archive') : v.mode === 'lab' ? 'Tool lab result' : 'Practice result';
 
-  const streakBlock =
-    v.streak && v.mode === 'daily'
+  const community =
+    v.mode === 'daily' && (v.streak || v.stats)
       ? h(
           'div',
-          { class: 'streak' },
-          h('span', { class: 'flame', html: ICONS.flame }),
-          h('strong', {}, `${v.streak.current}-day streak`),
-          h('span', { class: 'muted' }, `best ${v.streak.best}`),
+          { class: 'res-foot' },
+          v.streak ? h('span', { class: 'streak' }, h('span', { class: 'flame', html: ICONS.flame }), `${v.streak.current}-day streak`) : null,
+          v.stats
+            ? h(
+                'span',
+                { class: 'community' },
+                h(
+                  'span',
+                  { class: 'bars', 'aria-hidden': 'true' },
+                  v.stats.distribution.map((n, i) => {
+                    const max = Math.max(1, ...v.stats!.distribution);
+                    return h('span', { class: `bar ${Math.round(result.grade) === i ? 'mine' : ''}`, style: `height:${Math.max(12, (n / max) * 100)}%` });
+                  }),
+                ),
+                `${v.stats.plays} filed · avg ${v.stats.average.toFixed(1)}★`,
+              )
+            : null,
         )
       : null;
-
-  const kicker = v.mode === 'daily' ? (v.previously ? 'Already filed today' : 'Filed to the archive') : v.mode === 'lab' ? 'Tool lab result' : 'Practice result';
 
   return h(
     'section',
@@ -185,42 +178,37 @@ export const renderResult = (v: ResultView): HTMLElement => {
     compare(v),
     h(
       'div',
-      { class: 'res-story' },
+      { class: 'res-side' },
       h(
         'header',
         { class: 'res-grade' },
         h('div', { class: 'res-kicker' }, kicker),
         h('h2', { class: 'res-ribbon' }, gradeLabel(result.grade)),
         starRow(result.grade, 3, 'stars big'),
-        h('div', { class: 'grade-num' }, `${result.grade.toFixed(1)} / 3`),
       ),
       h(
         'div',
-        { class: 'res-card record' },
-        h('div', { class: 'record-date' }, formatEventDate(ed.eventDate)),
-        h('h3', {}, ed.title),
+        { class: 'res-card' },
+        h(
+          'ul',
+          { class: 'step-results' },
+          result.steps.map((s) => h('li', { title: s.note }, h('span', { class: 'sr-name' }, STEP_SHORT[s.kind]), h('span', { class: 'sr-note' }, s.note), starRow(s.stars, 3, 'stars small'))),
+        ),
+        v.changes.length ? h('div', { class: 'changes' }, v.changes.map((c) => h('p', {}, c))) : null,
+        community,
+      ),
+      h(
+        'div',
+        { class: 'record' },
+        h('div', { class: 'record-date' }, `${formatEventDate(ed.eventDate)} · ${ed.title}`),
         typed(ed.reveal.caption),
         h(
           'div',
           { class: 'record-foot' },
-          h('button', { class: 'btn primary', onclick: () => openExternal(ed.reveal.sourceUrl) }, 'Read the record', h('span', { class: 'ico', html: ICONS.external })),
+          h('button', { class: 'link', onclick: () => openExternal(ed.reveal.sourceUrl) }, 'Read the record', h('span', { class: 'ico', html: ICONS.external })),
           h('span', { class: 'credit' }, `Photo: ${ed.reveal.credit.split(' · ')[0]}`),
         ),
       ),
-    ),
-    h(
-      'div',
-      { class: 'res-score' },
-      h(
-        'ul',
-        { class: 'step-results' },
-        result.steps.map((s) =>
-          h('li', {}, h('div', { class: 'sr-top' }, h('strong', {}, STEP_SHORT[s.kind]), starRow(s.stars)), h('p', {}, s.note)),
-        ),
-      ),
-      v.changes.length ? h('div', { class: 'changes' }, h('strong', {}, 'Final inspection'), v.changes.map((c) => h('p', {}, c))) : null,
-      streakBlock,
-      statsBlock,
       h(
         'div',
         { class: 'result-actions' },
@@ -235,7 +223,7 @@ export const renderResult = (v: ResultView): HTMLElement => {
           : null,
         v.mode === 'daily' && onReddit()
           ? h('button', {
-              class: 'btn',
+              class: 'btn ghost',
               onclick: async (e: Event) => {
                 const b = e.currentTarget as HTMLButtonElement;
                 b.disabled = true;
@@ -245,7 +233,7 @@ export const renderResult = (v: ResultView): HTMLElement => {
               },
             }, 'Post to discussion')
           : null,
-        h('button', { class: 'btn', onclick: () => (sound.play('tap'), v.onPractice()) }, v.mode === 'daily' ? 'Practice this print' : 'Try again'),
+        h('button', { class: 'btn ghost', onclick: () => (sound.play('tap'), v.onPractice()) }, v.mode === 'daily' ? 'Practice this print' : 'Try again'),
         h('button', { class: 'btn ghost', onclick: () => (sound.play('tap'), v.onArchive()) }, h('span', { class: 'ico', html: ICONS.drawer }), 'Archive drawer'),
       ),
     ),
