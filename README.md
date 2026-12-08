@@ -97,7 +97,7 @@ The downloaded source images (`tools/editions/cache/`) and the review sheet are 
 - One filed result per user per post, stored in Redis (first result wins).
 - Daily streaks, counted in UTC days.
 - Grade distribution for each print.
-- Share sheet, plus an optional "Comment my score" button. The comment is made from the player's own account, only when they press it, as a reply under one stickied results comment on the post.
+- Share sheet, plus an optional "Comment my score" button. The comment is made only when the player presses it, as a reply under one stickied results comment on the post. If that comment cannot be made and stickied, nothing is posted.
 - A daily print left half-way reopens at the step you were on, with the print as you left it.
 - Practice replays of past editions, which don't affect the streak.
 - A Tool lab with one practice sheet per tool.

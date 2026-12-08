@@ -266,35 +266,54 @@ api.post('/print', async (c) => {
   const key = `print:${edition.id}:${userId}`;
   // only a player who has filed this print keeps a copy of it, and the first copy stays
   if (!(await redis.get(`result:${edition.id}:${userId}`))) return c.json<ErrorResponse>({ status: 'error', message: 'File the print first.' }, 409);
-  const stored = await redis.set(key, url, { nx: true });
-  if (stored) await redis.expire(key, PRINT_TTL);
+  const stored = await redis.set(key, url, { nx: true, expiration: new Date(Date.now() + PRINT_TTL * 1000) });
   return c.json<PrintResponse>({ type: 'print', url: stored ? url : ((await redis.get(key)) ?? null) });
 });
 
 const isCommentId = (id: string): id is `t1_${string}` => id.startsWith('t1_');
 
-/** The post's stickied "results" comment, made by the app the first time a player posts a result. */
-const scoreThread = async (postId: `t3_${string}`): Promise<`t1_${string}` | `t3_${string}`> => {
+/**
+ * The post's stickied "results" comment, made by the app the first time a player posts a result.
+ * A score is only ever posted as a reply to a comment that is stickied: if there is none and one
+ * cannot be made and stickied, this returns null and nothing is posted.
+ */
+const scoreThread = async (postId: `t3_${string}`): Promise<`t1_${string}` | null> => {
   const key = `scores:${postId}`;
   const known = await redis.get(key);
-  if (known && isCommentId(known)) return known;
-  const thread = await reddit.submitComment({
-    id: postId,
-    text: 'Results for this print. Players who choose "Comment my score" in the game reply here. No years, no spoilers.',
-  });
-  // two players can get here together: the first thread stays, the second is taken back
-  const first = await redis.set(key, thread.id, { nx: true });
-  if (!first) {
-    await thread.delete();
-    const kept = await redis.get(key);
-    return kept && isCommentId(kept) ? kept : postId;
+  if (known && isCommentId(known)) {
+    try {
+      const thread = await reddit.getCommentById(known);
+      if (thread.removed) return null;
+      // a moderator may have unstickied it since
+      if (!thread.stickied) await thread.distinguish(true);
+      return known;
+    } catch (error) {
+      console.error('results comment unavailable', error);
+      return null;
+    }
   }
+  // one maker at a time: a second sticky would unseat the first
+  const mine = await redis.set(key, 'pending', { nx: true, expiration: new Date(Date.now() + 60_000) });
+  if (!mine) return null;
   try {
-    await thread.distinguish(true);
+    const thread = await reddit.submitComment({
+      id: postId,
+      text: 'Results for this print. Players who choose "Comment my score" in the game reply here. No years, no spoilers.',
+    });
+    try {
+      await thread.distinguish(true);
+    } catch (error) {
+      await thread.delete();
+      throw error;
+    }
+    // recorded only once it is stickied
+    await redis.set(key, thread.id);
+    return thread.id;
   } catch (error) {
-    console.error('could not sticky the results comment', error);
+    await redis.del(key);
+    console.error('could not make the stickied results comment', error);
+    return null;
   }
-  return thread.id;
 };
 
 api.post('/comment', async (c) => {
@@ -305,12 +324,17 @@ api.post('/comment', async (c) => {
   if (!body) return c.json<CommentResponse>({ type: 'comment', ok: false, message: 'Nothing to post.' }, 400);
   // one result comment per player per post, also after the game is reopened
   const key = `commented:${postId}:${userId}`;
-  const claimed = await redis.set(key, '1', { nx: true });
+  const claimed = await redis.set(key, '1', { nx: true, expiration: userExpiry() });
   if (!claimed) return c.json<CommentResponse>({ type: 'comment', ok: false, message: 'Already posted to the discussion' }, 409);
-  await redis.expire(key, USER_TTL);
   try {
     // Reddit asks for score comments to sit under one stickied comment, out of the way of the discussion
-    await reddit.submitComment({ id: await scoreThread(postId), text: body, runAs: 'USER' });
+    const thread = await scoreThread(postId);
+    if (!thread) {
+      // no stickied parent, no public score: the player still has Share to copy it
+      await redis.del(key);
+      return c.json<CommentResponse>({ type: 'comment', ok: false, message: 'The results comment is not available. Use Share to copy your score.' }, 503);
+    }
+    await reddit.submitComment({ id: thread, text: body, runAs: 'USER' });
     return c.json<CommentResponse>({ type: 'comment', ok: true });
   } catch (error) {
     await redis.del(key);

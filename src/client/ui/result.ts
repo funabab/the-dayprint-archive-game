@@ -236,7 +236,7 @@ export const renderResult = (v: ResultView): HTMLElement => {
                 const b = e.currentTarget as HTMLButtonElement;
                 b.disabled = true;
                 const r = await api.comment(shareText(ed, result));
-                toast(r.ok ? 'Posted under the results comment, from your account' : r.message ?? 'Could not post');
+                toast(r.ok ? 'Posted under the results comment' : r.message ?? 'Could not post');
                 b.disabled = r.ok;
               },
             }, 'Comment my score')
