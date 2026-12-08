@@ -4,7 +4,7 @@ import type { Edition, PlayResult, StepKind, StepResult, Vec2 } from '../shared/
 import { sound } from './audio';
 import { loadImage } from './engine/damage';
 import { luma } from './engine/raster';
-import { gradeLabel, gradeOf, scoreColorize, scoreHeal, scoreStep, type Verdict } from './engine/score';
+import { gradeLabel, gradeOf, scoreColorize, scoreHeal, scoreStep, scoreTone, type Verdict } from './engine/score';
 import { applyPose, IDENTITY_CAST, IDENTITY_TONE, Workbench } from './engine/workbench';
 import { loadModels, type ModelName } from './scene/assets';
 import { Bench, type HeldTool, type Hit } from './scene/bench';
@@ -19,14 +19,14 @@ type ToolKey = 'hand' | 'loupe' | 'tweezers' | 'bulb' | 'brush' | 'pen' | 'level
 type ToolInfo = { label: string; step: StepKind | null; model: ModelName; held: HeldTool; tip: string };
 
 const TOOLS: Record<ToolKey, ToolInfo> = {
-  hand: { label: 'Inspect', step: null, model: 'glove', held: null, tip: 'Drag to tilt the print under the lamp. Flip it to read the slip.' },
+  hand: { label: 'Inspect', step: null, model: 'glove', held: null, tip: 'Look the print over before you treat it. The slip on the back says what it is.' },
   loupe: { label: 'Loupe', step: null, model: 'loupe', held: 'loupe', tip: 'Drag over the print to magnify it.' },
   tweezers: { label: 'Tweezers', step: 'tear', model: 'tweezers', held: 'tweezers', tip: 'Drag the loose piece. Tap a feature to pin it, then swing.' },
   bulb: { label: 'Air bulb', step: 'dust', model: 'air_bulb', held: 'bulb', tip: 'Squeeze near loose dust. Hold and drag to keep puffing.' },
   brush: { label: 'Soft brush', step: 'dust', model: 'soft_brush', held: 'brush', tip: 'Sweeps fast, but bristles can scuff a print.' },
   pen: { label: 'Retouch pen', step: 'heal', model: 'retouch_pen', held: 'pen', tip: 'Pick a clean source, then paint over the damage.' },
   levels: { label: 'Levels', step: 'tone', model: 'step_wedge', held: null, tip: 'Set the black, mid and white points.' },
-  balance: { label: 'Balance', step: 'cast', model: 'gels', held: null, tip: 'Pull the colour back to neutral.' },
+  balance: { label: 'Balance', step: 'cast', model: 'colour_dial', held: null, tip: 'Pull the colour back to neutral.' },
   tint: { label: 'Tint brush', step: 'colorize', model: 'tint_brush', held: 'tint', tip: 'Tint one documented object at a time.' },
 };
 
@@ -42,7 +42,7 @@ const STEP_TOOLS: Record<StepKind, ToolKey[]> = {
 const STAMP_TITLE = ['Spoiled proof', 'Rough proof', 'Good proof', 'Clean proof'];
 
 type Gesture =
-  | { kind: 'tilt'; x0: number; y0: number; tx: number; ty: number }
+  | { kind: 'tilt'; x0: number; y0: number; tx: number; ty: number; t0: number }
   | { kind: 'loupe' }
   | { kind: 'dragB'; last: Vec2; x0: number; y0: number; moved: number; hit: Hit | null; rotate: boolean }
   | { kind: 'tapB'; x0: number; y0: number; hit: Hit | null }
@@ -83,9 +83,9 @@ class Game {
   private brush = { pen: 9, tint: 12 };
   private tintRegion = 0;
   private tintErase = false;
+  private raked = false;
   private pickingSource = false;
   private sourceFrag: 0 | 1 = 0;
-  private paintLocal: Vec2 | null = null;
   private lastHover: Hit | null = null;
   private panelRefresh: (() => void) | null = null;
   private combo = 0;
@@ -104,12 +104,16 @@ class Game {
     const [init, models] = await Promise.all([api.init(), loadModels(''), ...faces]);
     this.init = init;
     this.models = models;
-    this.ui.sound.innerHTML = sound.enabled ? ICONS.sound : ICONS.mute;
+    const soundIcon = () => {
+      this.ui.sound.innerHTML = sound.mode === 'all' ? ICONS.music : sound.mode === 'sfx' ? ICONS.sound : ICONS.mute;
+      this.ui.sound.setAttribute('aria-label', sound.mode === 'all' ? 'Sound: music and effects' : sound.mode === 'sfx' ? 'Sound: effects only' : 'Sound: off');
+    };
+    soundIcon();
     this.ui.sound.onclick = () => {
       sound.unlock();
-      sound.setEnabled(!sound.enabled);
-      this.ui.sound.innerHTML = sound.enabled ? ICONS.sound : ICONS.mute;
-      this.ui.sound.setAttribute('aria-pressed', String(sound.enabled));
+      const mode = sound.cycle();
+      soundIcon();
+      this.flash(mode === 'all' ? 'Music and sounds on' : mode === 'sfx' ? 'Sounds only, music off' : 'Sound off');
     };
     $('#btn-archive').onclick = () => (sound.unlock(), sound.play('tap'), this.openArchive());
     $('#btn-help').onclick = () => (sound.unlock(), sound.play('tap'), this.showIntro(true));
@@ -262,6 +266,10 @@ class Game {
       this.wb.emit({ type: 'pose' });
     }
     this.pickingSource = k === 'pen' && !this.wb.source;
+    if (this.raked || k === 'hand') {
+      this.raked = false;
+      this.bench?.setTilt(0, 0);
+    }
     this.bench?.hold(TOOLS[k].held);
     this.bench?.showCursor(null);
     this.bench?.showRegions(k === 'tint' ? this.tintRegion : null);
@@ -299,101 +307,106 @@ class Game {
     });
   }
 
+  /** A gesture written out: what the hand does, and what it does to the print. */
+  private how(icon: string, act: string, what: string) {
+    return h('span', { class: 'how' }, h('span', { class: 'how-ico', html: icon }), h('b', {}, act), ` ${what}`);
+  }
+
+  /** A round bench button with its name under it. */
+  private knob(icon: string, label: string, onclick: () => void, opts: { on?: boolean; disabled?: boolean } = {}) {
+    return h('button', { class: `knob ${opts.on ? 'on' : ''}`, disabled: !!opts.disabled, onclick },
+      h('span', { class: 'knob-cap', html: icon }),
+      h('small', {}, label),
+    );
+  }
+
+  private gauge(label: string, fill: number, id = '') {
+    return h('div', { class: 'gauge' }, h('span', {}, label), h('div', { class: 'meter', id }, h('span', { class: 'meter-fill', style: `width:${fill * 100}%` })));
+  }
+
   private renderPanel() {
     this.panelRefresh = null;
     const p = this.ui.panel;
     const wb = this.wb;
     const reset = (kind: StepKind, label = 'Reset') =>
-      h('button', {
-        class: 'chip ghost',
-        onclick: () => {
-          sound.play('tap');
-          wb.resetStep(kind);
-          if (kind === 'heal') this.bench?.showSource(null);
-          this.renderPanel();
-          this.updateProof();
-        },
-      }, label);
+      this.knob(ICONS.undo, label, () => {
+        sound.play('tap');
+        wb.resetStep(kind);
+        if (kind === 'heal') {
+          this.pickingSource = true;
+          this.bench?.showSource(null);
+        }
+        this.renderPanel();
+        this.updateProof();
+      });
+    // inspecting needs no controls, only a reminder of the gestures
+    p.dataset.kind = this.tool === 'hand' || this.tool === 'loupe' ? 'hows' : 'tools';
 
     switch (this.tool) {
-      case 'hand': {
+      case 'hand':
         p.replaceChildren(
-          h('div', { class: 'row' },
-            h('button', { class: 'chip', onclick: () => this.flip() }, h('span', { class: 'ico', html: ICONS.flip }), 'Flip print'),
-            h('button', { class: 'chip', onclick: () => (sound.play('tap'), this.bench?.setTilt(0, -24)) }, 'Light from left'),
-            h('button', { class: 'chip', onclick: () => (sound.play('tap'), this.bench?.setTilt(0, 24)) }, 'Light from right'),
-            h('button', { class: 'chip ghost', onclick: () => (sound.play('tap'), this.bench?.setTilt(0, 0)) }, 'Face on'),
-          ),
-          h('p', { class: 'panel-note' }, 'Loose dust stands proud of the paper and throws a shadow when the light rakes across. Marks printed in the emulsion stay flat.'),
+          this.how(ICONS.drag, 'Drag', 'to tilt'),
+          this.how(ICONS.swipe, 'Swipe', 'to flip'),
+          this.how(ICONS.pinch, 'Pinch or scroll', 'to zoom'),
         );
         break;
-      }
-      case 'loupe': {
-        const details = this.ed.details ?? [];
+      case 'loupe':
         p.replaceChildren(
-          h('p', { class: 'panel-note' }, 'Press and drag over the print to look closer. Pinch or scroll to zoom the whole bench.'),
-          ...(details.length
-            ? [h('div', { class: 'row' }, h('span', { class: 'muted' }, 'Worth a look:'), ...details.map((d) => h('span', { class: 'tag' }, d.label)))]
-            : []),
+          this.how(ICONS.press, 'Press and drag', 'to magnify'),
+          this.how(ICONS.pinch, 'Pinch or scroll', 'to zoom'),
         );
         break;
-      }
       case 'tweezers': {
         const tear = this.ed.damage.tear;
         p.replaceChildren(
-          h('div', { class: 'row' },
-            h('button', { class: 'chip', disabled: !wb.pin, onclick: () => { wb.pin = null; wb.emit({ type: 'pose' }); sound.play('tap'); this.renderPanel(); } }, wb.pin ? 'Remove pin' : 'No pin set'),
-            h('button', { class: 'chip icon', 'aria-label': 'Rotate left', onclick: () => this.nudgeRotate(-0.2) }, '⟲'),
-            h('button', { class: 'chip icon', 'aria-label': 'Rotate right', onclick: () => this.nudgeRotate(0.2) }, '⟳'),
-            reset('tear', 'Reset piece'),
+          h('div', { class: 'knobs' },
+            this.knob(ICONS.rotL, 'Turn left', () => this.nudgeRotate(-0.2)),
+            this.knob(ICONS.rotR, 'Turn right', () => this.nudgeRotate(0.2)),
+            this.knob(ICONS.pin, wb.pin ? 'Unpin' : 'No pin', () => {
+              wb.pin = null;
+              wb.emit({ type: 'pose' });
+              sound.play('tap');
+              this.renderPanel();
+            }, { on: !!wb.pin, disabled: !wb.pin }),
+            reset('tear'),
           ),
           h('p', { class: 'panel-note' }, wb.pin
-            ? 'Pinned. Drag anywhere on the loose piece to swing it around the pin.'
+            ? 'Pinned. Drag the loose piece to swing it around the pin.'
             : tear ? `Line up ${tear.landmarks[0].label}, tap it to pin, then swing until ${tear.landmarks[1].label} meets too.` : ''),
         );
         break;
       }
       case 'bulb':
       case 'brush': {
-        const left = wb.aliveDust();
-        const status = h('div', { class: 'meter' }, h('span', { class: 'meter-fill', style: `width:${(1 - left / Math.max(1, wb.dust.length)) * 100}%` }));
+        const lifted = () => 1 - wb.aliveDust() / Math.max(1, wb.dust.length);
+        const g = this.gauge('Dust lifted', lifted());
         p.replaceChildren(
-          h('div', { class: 'row' },
-            h('button', { class: 'chip', onclick: () => (sound.play('tap'), this.bench?.setTilt(0, -24)) }, 'Rake the light'),
-            h('button', { class: 'chip ghost', onclick: () => (sound.play('tap'), this.bench?.setTilt(0, 0)) }, 'Face on'),
-          ),
-          h('div', { class: 'row' }, h('span', { class: 'muted' }, 'Surface'), status),
-          this.tool === 'brush'
-            ? h('p', { class: 'panel-note warn' }, 'Bristles drag grit across the emulsion. Conservators lift loose dust with air first.')
-            : h('p', { class: 'panel-note' }, 'A puff costs nothing. If a mark won’t move, it isn’t dust.'),
+          this.knob(ICONS.lamp, 'Rake light', () => {
+            sound.play('tap');
+            this.raked = !this.raked;
+            this.bench?.setTilt(0, this.raked ? -20 : 0);
+            this.renderPanel();
+          }, { on: this.raked }),
+          g,
+          ...(this.tool === 'brush' ? [h('p', { class: 'panel-note warn' }, 'Bristles drag grit across the emulsion. Lift loose dust with air first.')] : []),
         );
         this.panelRefresh = () => {
-          const l = wb.aliveDust();
-          (status.firstChild as HTMLElement).style.width = `${(1 - l / Math.max(1, wb.dust.length)) * 100}%`;
+          g.querySelector<HTMLElement>('.meter-fill')!.style.width = `${lifted() * 100}%`;
         };
         break;
       }
-      case 'pen': {
+      case 'pen':
         p.replaceChildren(
-          h('div', { class: 'row' },
-            h('button', {
-              class: `chip ${this.pickingSource ? 'on' : ''}`,
-              onclick: () => {
-                sound.play('tap');
-                this.pickingSource = !this.pickingSource;
-                this.renderPanel();
-              },
-            }, this.pickingSource ? 'Tap a clean source…' : wb.source ? 'Pick new source' : 'Pick source'),
-            this.slider('Size', 3, 26, this.brush.pen, (v) => (this.brush.pen = v)),
-            reset('heal', 'Undo retouch'),
-          ),
-          h('div', { class: 'row' }, h('span', { class: 'muted' }, 'Retouched'), h('div', { class: 'meter', id: 'heal-meter' }, h('span', { class: 'meter-fill', style: `width:${(1 - wb.healLeft()) * 100}%` }))),
-          h('p', { class: 'panel-note' }, wb.source
-            ? 'Paint over the scratch. The crosshair shows where texture is copied from: it moves with your stroke.'
-            : 'Choose texture that matches what should be under the scratch, close beside it.'),
+          this.knob(ICONS.target, this.pickingSource || !wb.source ? 'Tap print' : 'New source', () => {
+            sound.play('tap');
+            this.pickingSource = !this.pickingSource;
+            this.renderPanel();
+          }, { on: this.pickingSource || !wb.source }),
+          this.slider('Size', 3, 26, this.brush.pen, (v) => (this.brush.pen = v)),
+          this.gauge('Retouched', 1 - wb.healLeft(), 'heal-meter'),
+          reset('heal', 'Undo'),
         );
         break;
-      }
       case 'levels':
         this.levelsPanel(reset('tone'));
         break;
@@ -401,13 +414,12 @@ class Game {
         this.balancePanel(reset('cast'));
         break;
       case 'tint':
-        this.tintPanel(reset('colorize', 'Clear tint'));
+        this.tintPanel(reset('colorize', 'Clear'));
         break;
     }
   }
 
   private slider(label: string, min: number, max: number, value: number, onInput: (v: number) => void, step = 1) {
-    const out = h('output', {}, String(value));
     const input = h('input', {
       type: 'range',
       min,
@@ -416,98 +428,112 @@ class Game {
       value,
       'aria-label': label,
       oninput: (e: Event) => {
-        const v = Number((e.target as HTMLInputElement).value);
-        out.textContent = step < 1 ? v.toFixed(2) : String(v);
-        onInput(v);
+        onInput(Number((e.target as HTMLInputElement).value));
         sound.play('tick');
       },
     });
-    return h('label', { class: 'slider' }, h('span', {}, label), input, out);
+    return h('label', { class: 'slider' }, h('span', {}, label), input);
   }
 
-  /** Mini loupe windows over two named details, with optional clipping hatch. */
-  private detailWindows(showClip: () => boolean) {
-    const details = this.ed.details ?? [];
-    const wins = details.slice(0, 2).map((d) => {
-      const c = h('canvas', { width: 160, height: 104 });
-      return { d, c, el: h('figure', { class: 'detail' }, c, h('figcaption', {}, d.label)) };
-    });
-    const draw = () => {
-      const src = this.wb.display;
-      for (const { d, c } of wins) {
-        const x = c.getContext('2d')!;
-        const [cx, cy] = this.wb.px(d.at);
-        const scale = 2;
-        const sw = c.width / scale;
-        const sh = c.height / scale;
-        const sx = Math.round(Math.max(0, Math.min(this.wb.w - sw, cx - sw / 2)));
-        const sy = Math.round(Math.max(0, Math.min(this.wb.prep.photoHeight - sh, cy - sh / 2)));
-        const img = x.createImageData(c.width, c.height);
-        for (let y = 0; y < c.height; y++)
-          for (let xx = 0; xx < c.width; xx++) {
-            const si = ((sy + Math.floor(y / scale)) * this.wb.w + sx + Math.floor(xx / scale)) * 4;
-            const o = (y * c.width + xx) * 4;
-            let r = src.data[si]!;
-            let g = src.data[si + 1]!;
-            let b = src.data[si + 2]!;
-            if (showClip()) {
-              const stripe = (xx + y) % 6 < 3;
-              if (r >= 253 && g >= 253 && b >= 253 && stripe) [r, g, b] = [226, 83, 63];
-              else if (r <= 2 && g <= 2 && b <= 2 && stripe) [r, g, b] = [80, 120, 230];
-            }
-            img.data[o] = r;
-            img.data[o + 1] = g;
-            img.data[o + 2] = b;
-            img.data[o + 3] = 255;
-          }
-        x.putImageData(img, 0, 0);
-      }
-    };
-    return { el: h('div', { class: 'details' }, wins.map((w) => w.el)), draw };
-  }
-
+  /**
+   * Levels as one strip: the faded print's histogram is a hill squeezed into the
+   * middle, and three markers under it set where black, mid grey and white fall.
+   */
   private levelsPanel(resetBtn: HTMLElement) {
     const wb = this.wb;
-    let clip = true;
-    const win = this.detailWindows(() => clip);
     const t = { ...wb.tone };
-    const set = () => wb.setTone({ ...t });
-    const hist = h('canvas', { class: 'hist', width: 240, height: 46 });
-    const drawHist = () => {
-      const x = hist.getContext('2d')!;
-      const bins = new Float32Array(64);
-      const d = wb.display.data;
+    const W = 280;
+    const H = 54;
+    const hist = h('canvas', { class: 'hist', width: W, height: H });
+    // the hill is drawn from the print as it lies, before any levels are applied
+    const bins = new Float32Array(70);
+    {
+      const d = wb.work.data;
       const n = wb.w * wb.prep.photoHeight;
       for (let i = 0; i < n; i += 3) {
         const o = i * 4;
-        bins[Math.min(63, Math.floor(luma(d[o]!, d[o + 1]!, d[o + 2]!) / 4))]! += 1;
+        bins[Math.min(69, Math.floor((luma(d[o]!, d[o + 1]!, d[o + 2]!) / 256) * 70))]! += 1;
       }
-      const max = Math.max(...bins);
-      x.clearRect(0, 0, 240, 46);
-      x.fillStyle = 'rgba(240,236,228,0.75)';
+    }
+    const peak = Math.max(...bins);
+    const midAt = () => t.black + (t.white - t.black) * Math.pow(0.5, t.gamma);
+    const drawHist = () => {
+      const x = hist.getContext('2d')!;
+      x.clearRect(0, 0, W, H);
+      const bw = W / bins.length;
       bins.forEach((v, i) => {
-        const bh = Math.pow(v / max, 0.5) * 44;
-        x.fillRect(i * 3.75, 46 - bh, 3.2, bh);
+        const at = (i + 0.5) / bins.length;
+        // whatever lies outside the markers is cut off to solid black or white
+        x.fillStyle = at < t.black || at > t.white ? '#e8543d' : '#fff3d6';
+        const bh = Math.pow(v / peak, 0.5) * (H - 4);
+        x.fillRect(i * bw + 0.5, H - bh, bw - 1, bh);
       });
     };
-    this.ui.panel.replaceChildren(h('div', { class: 'lv-cols' },
-      win.el,
-      h('div', { class: 'lv-ctl' },
-      h('div', { class: 'hist-wrap' }, hist),
-      h('div', { class: 'sliders' },
-        this.slider('Shadows', 0, 0.5, t.black, (v) => ((t.black = Math.min(v, t.white - 0.05)), set()), 0.01),
-        this.slider('Midtones', 0.5, 2, t.gamma, (v) => ((t.gamma = v), set()), 0.01),
-        this.slider('Highlights', 0.5, 1, t.white, (v) => ((t.white = Math.max(v, t.black + 0.05)), set()), 0.01),
-      ),
-      h('div', { class: 'row' },
-        h('button', { class: 'chip on', 'aria-pressed': 'true', onclick: (e: Event) => { clip = !clip; (e.currentTarget as HTMLElement).classList.toggle('on', clip); win.draw(); } }, 'Show clipping'),
-        resetBtn,
-      ),
-      ),
-    ));
-    this.panelRefresh = () => {
-      win.draw();
+    const mark = (cls: string, label: string) => h('button', { class: `lv-mark ${cls}`, role: 'slider', 'aria-label': label });
+    const marks = { black: mark('black', 'Black point'), mid: mark('mid', 'Midtones'), white: mark('white', 'White point') };
+    const track = h('div', { class: 'lv-track' }, marks.black, marks.mid, marks.white);
+    const place = () => {
+      marks.black.style.left = `${t.black * 100}%`;
+      marks.white.style.left = `${t.white * 100}%`;
+      marks.mid.style.left = `${midAt() * 100}%`;
+    };
+    const apply = (which: keyof typeof marks, at: number) => {
+      if (which === 'black') t.black = Math.max(0, Math.min(0.5, at, t.white - 0.08));
+      else if (which === 'white') t.white = Math.min(1, Math.max(0.5, at, t.black + 0.08));
+      else {
+        const u = Math.max(0.02, Math.min(0.98, (at - t.black) / Math.max(0.01, t.white - t.black)));
+        t.gamma = Math.max(0.5, Math.min(2, Math.log(u) / Math.log(0.5)));
+      }
+      place();
       drawHist();
+      wb.setTone({ ...t });
+    };
+    (Object.keys(marks) as (keyof typeof marks)[]).forEach((which) => {
+      const el = marks[which];
+      const from = (e: PointerEvent) => {
+        const r = track.getBoundingClientRect();
+        apply(which, (e.clientX - r.left) / r.width);
+        sound.play('tick');
+      };
+      let held = -1;
+      el.addEventListener('pointerdown', (e) => {
+        try {
+          el.setPointerCapture(e.pointerId);
+        } catch {
+          /* pointer already released */
+        }
+        held = e.pointerId;
+        e.preventDefault();
+        el.focus();
+      });
+      el.addEventListener('pointermove', (e) => {
+        if (held === e.pointerId) from(e);
+      });
+      const drop = () => (held = -1);
+      el.addEventListener('pointerup', drop);
+      el.addEventListener('pointercancel', drop);
+      el.addEventListener('keydown', (e) => {
+        const d = e.key === 'ArrowLeft' ? -0.01 : e.key === 'ArrowRight' ? 0.01 : 0;
+        if (!d) return;
+        e.preventDefault();
+        apply(which, (which === 'black' ? t.black : which === 'white' ? t.white : midAt()) + d);
+      });
+    });
+    const lamp = h('span', { class: 'lv-lamp' });
+    const g = this.gauge('Range', 0);
+    this.ui.panel.replaceChildren(
+      h('div', { class: 'lv' }, h('div', { class: 'hist-wrap' }, hist), track),
+      h('div', { class: 'lv-side' }, g, lamp),
+      resetBtn,
+    );
+    place();
+    drawHist();
+    this.panelRefresh = () => {
+      const v = scoreTone(wb);
+      const clipped = /clipped|crushed/i.test(v.note);
+      g.querySelector<HTMLElement>('.meter-fill')!.style.width = `${v.quality * 100}%`;
+      lamp.textContent = clipped ? 'Detail is clipping!' : v.stars === 3 ? 'Full range' : v.quality < 0.38 ? 'Still flat and grey' : 'Opening up';
+      lamp.className = `lv-lamp ${clipped ? 'bad' : v.stars === 3 ? 'ok' : ''}`;
       this.updateProof();
     };
     this.panelRefresh();
@@ -546,7 +572,7 @@ class Game {
       h('span', { class: 'axis-l' }, 'Cool'),
       h('span', { class: 'axis-r' }, 'Warm'),
       h('span', { class: 'axis-t' }, 'Green'),
-      h('span', { class: 'axis-b' }, 'Magenta'),
+      h('span', { class: 'axis-b' }, 'Pink'),
     );
     const puck = h('span', { class: 'puck' });
     pad.append(puck);
@@ -588,16 +614,11 @@ class Game {
     });
     place();
     const swatch = h('span', { class: 'swatch' });
-    const read = h('div', { class: 'readout' });
+    const lamp = h('span', { class: 'lv-lamp' });
     this.ui.panel.replaceChildren(
-      h('div', { class: 'balance' }, pad,
-        h('div', { class: 'balance-side' },
-          h('div', { class: 'muted' }, 'Middle grey patch'),
-          h('div', { class: 'row' }, swatch, read),
-          h('p', { class: 'panel-note' }, 'A neutral patch has equal red, green and blue.'),
-          resetBtn,
-        ),
-      ),
+      pad,
+      h('div', { class: 'lv-side' }, h('div', { class: 'gauge' }, h('span', {}, 'Grey patch'), swatch), lamp),
+      resetBtn,
     );
     this.panelRefresh = () => {
       const v = this.patchReadout();
@@ -605,12 +626,9 @@ class Game {
       const [r, g, b] = v.map(Math.round) as [number, number, number];
       swatch.style.background = `rgb(${r},${g},${b})`;
       const spread = Math.max(r, g, b) - Math.min(r, g, b);
-      read.replaceChildren(
-        h('span', { class: 'rgb r' }, `R ${r}`),
-        h('span', { class: 'rgb g' }, `G ${g}`),
-        h('span', { class: 'rgb b' }, `B ${b}`),
-        h('span', { class: `neutral ${spread <= 4 ? 'ok' : ''}` }, spread <= 4 ? 'Neutral' : `off by ${spread}`),
-      );
+      const lean = r - b > 4 ? 'Too warm' : b - r > 4 ? 'Too cool' : g - (r + b) / 2 > 3 ? 'Too green' : 'Too pink';
+      lamp.textContent = spread <= 4 ? 'Neutral' : lean;
+      lamp.className = `lv-lamp ${spread <= 4 ? 'ok' : ''}`;
       this.updateProof();
     };
     this.panelRefresh();
@@ -619,11 +637,13 @@ class Game {
   private tintPanel(resetBtn: HTMLElement) {
     const regions = this.ed.colorize?.regions ?? [];
     const unknown = this.ed.colorize?.unknown ?? [];
+    const cur = regions[this.tintRegion];
     this.ui.panel.replaceChildren(
-      h('div', { class: 'evidence' },
+      h('div', { class: 'pots' },
         regions.map((r, i) =>
           h('button', {
-            class: `ev-card ${i === this.tintRegion ? 'on' : ''}`,
+            class: `pot ${i === this.tintRegion ? 'on' : ''}`,
+            title: r.evidence.note,
             onclick: () => {
               sound.play('pick');
               this.tintRegion = i;
@@ -631,27 +651,20 @@ class Game {
               this.bench?.showRegions(i);
               this.renderPanel();
             },
-          },
-            h('span', { class: 'ev-swatch', style: `background:${r.swatch}` }),
-            h('span', { class: 'ev-body' }, h('strong', {}, r.label), h('span', {}, r.evidence.note), h('em', {}, r.evidence.source)),
-          ),
+          }, h('span', { class: 'pot-ink', style: `background:${r.swatch}` }), h('small', {}, r.label)),
         ),
-        unknown.map((u) => h('div', { class: 'ev-card unknown' }, h('span', { class: 'ev-swatch hatch' }), h('span', { class: 'ev-body' }, h('strong', {}, `${u.label}: colour unknown`), h('span', {}, u.note)))),
+        unknown.map((u) => h('span', { class: 'pot none', title: u.note }, h('span', { class: 'pot-ink hatch' }), h('small', {}, u.label))),
       ),
-      h('div', { class: 'row' }, h('span', { class: 'muted' }, 'Filled'), h('div', { class: 'meter', id: 'tint-meter' }, h('span', { class: 'meter-fill', style: `width:${this.wb.tintCoverage(this.tintRegion) * 100}%` }))),
-      h('div', { class: 'row' },
+      ...(cur ? [h('div', { class: 'slip' }, h('p', {}, h('b', {}, `${cur.label}: `), cur.evidence.note, h('em', {}, ` ${cur.evidence.source}`)))] : []),
+      h('div', { class: 'tint-ctl' },
         this.slider('Size', 3, 30, this.brush.tint, (v) => (this.brush.tint = v)),
         this.slider('Strength', 0.2, 1, this.wb.tintStrength, (v) => this.wb.setTintStrength(v), 0.05),
-      ),
-      h('div', { class: 'row' },
-        h('button', {
-          class: `chip ${this.tintErase ? 'on' : ''}`,
-          onclick: () => {
-            sound.play('tap');
-            this.tintErase = !this.tintErase;
-            this.renderPanel();
-          },
-        }, this.tintErase ? 'Erasing' : 'Eraser'),
+        this.gauge('Filled', this.wb.tintCoverage(this.tintRegion), 'tint-meter'),
+        this.knob(ICONS.eraser, 'Eraser', () => {
+          sound.play('tap');
+          this.tintErase = !this.tintErase;
+          this.renderPanel();
+        }, { on: this.tintErase }),
         resetBtn,
       ),
     );
@@ -709,7 +722,7 @@ class Game {
       case 'levels':
       case 'balance': {
         const t = this.bench.getTilt();
-        this.gesture = { kind: 'tilt', x0: e.clientX, y0: e.clientY, tx: t.x, ty: t.y };
+        this.gesture = { kind: 'tilt', x0: e.clientX, y0: e.clientY, tx: t.x, ty: t.y, t0: performance.now() };
         break;
       }
       case 'loupe':
@@ -760,7 +773,6 @@ class Game {
         if (wb.beginHeal(hit.local)) {
           this.gesture = { kind: 'paint', last: hit.local, frag: hit.frag };
           wb.healDab(hit.local, this.brush.pen);
-          this.paintLocal = hit.local;
           sound.play('pen');
           this.bench.aimTool(hit.world, true);
           this.bench.showSource(this.sourceWorld(hit.local, hit.frag));
@@ -808,7 +820,7 @@ class Game {
         this.bench.aimTool(hit.world, false);
         const r = this.tool === 'pen' ? this.brush.pen : this.tool === 'tint' ? this.brush.tint : this.tool === 'bulb' ? 55 : this.tool === 'brush' ? 40 : 0;
         this.bench.showCursor(hit.world, r, this.tool === 'pen' && (this.pickingSource || !wb.source) ? '#e2533f' : '#ffffff');
-        if (this.tool === 'pen' && wb.source && !this.pickingSource) this.bench.showSource(this.sourceWorld(hit.local, hit.frag, true));
+        if (this.tool === 'pen' && wb.source && !this.pickingSource) this.bench.showSource(this.sourceWorld(hit.local, hit.frag));
       } else {
         this.bench.aimTool(null, false);
         this.bench.showCursor(null);
@@ -893,7 +905,6 @@ class Game {
         this.bench.aimTool(hit.world, true);
         this.bench.showCursor(hit.world, r, this.tool === 'pen' ? '#ffffff' : '#e8a35a');
         if (this.tool === 'pen') {
-          this.paintLocal = hit.local;
           this.bench.showSource(this.sourceWorld(hit.local, hit.frag));
         }
         if (performance.now() - this.meterAt > 180) this.strokeMeter();
@@ -922,9 +933,15 @@ class Game {
     }
     const wb = this.wb;
     switch (g.kind) {
-      case 'tilt':
-        if (this.tool === 'hand' || this.tool === 'levels' || this.tool === 'balance') this.bench.setTilt(0, 0);
+      case 'tilt': {
+        // let go and the print settles flat again; a quick sideways swipe turns it over that way
+        this.bench.setTilt(0, 0);
+        const dx = e.clientX - g.x0;
+        const dy = e.clientY - g.y0;
+        const quick = performance.now() - g.t0 < 420;
+        if (!cancelled && this.tool === 'hand' && quick && Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.6) this.flip(dx > 0 ? 1 : -1);
         break;
+      }
       case 'loupe':
         this.ui.lens.hidden = true;
         break;
@@ -946,7 +963,7 @@ class Game {
       case 'paint':
         if (this.tool === 'pen') {
           wb.endHeal();
-          this.paintLocal = null;
+          this.sourceFrag = g.frag;
           this.bench.showSource(this.sourceWorld());
           if (this.strokeMeter() > 0.94) this.cheer('heal', 'Good as new!');
         } else if (this.tool === 'tint') {
@@ -1057,10 +1074,10 @@ class Game {
     this.updateProof();
   }
 
-  private sourceWorld(local: Vec2 | null = null, frag: 0 | 1 = this.sourceFrag, hover = false): Vec2 | null {
+  /** Where the retouch source sits on the bench: beside the pen once a stroke has set the distance. */
+  private sourceWorld(local: Vec2 | null = null, frag: 0 | 1 = this.sourceFrag): Vec2 | null {
     const wb = this.wb;
-    const src = local && !hover ? wb.sourceFor(local) : wb.source;
-    const pt = hover && local && wb.source && this.paintLocal === null ? wb.source : src;
+    const pt = local ? wb.sourceFor(local) : wb.source;
     if (!pt) return null;
     const f = local ? frag : this.sourceFrag;
     return f === 1 && wb.pose ? applyPose(wb.pose, pt[0], pt[1]) : pt;
@@ -1145,10 +1162,10 @@ class Game {
     tip.style.top = `${at.y}px`;
   }
 
-  private flip() {
+  private flip(dir: 1 | -1 = -1) {
     if (!this.bench) return;
     sound.play('flip');
-    const flipped = this.bench.toggleFlip();
+    const flipped = this.bench.toggleFlip(dir);
     $('#btn-flip').classList.toggle('on', flipped);
     if (flipped) this.flash(`Reverse: ${this.ed.slip.clue}`);
   }
@@ -1377,7 +1394,7 @@ class Game {
       {
         at: rect(this.bench?.frame()),
         title: 'The print',
-        text: 'Today’s damaged photograph. With the glove on, drag to tilt it under the light. Scroll or pinch to zoom.',
+        text: 'Today’s damaged photograph. With the glove on, drag to tilt it under the light and swipe sideways to turn it over. Scroll or pinch to zoom.',
       },
       {
         at: rect(this.bench?.rackRect()),
@@ -1386,10 +1403,10 @@ class Game {
       },
       { at: '#hint', title: 'In hand', text: 'What the tool you are holding does, and what to look for.' },
       { at: '#btn-list', title: 'Work order', text: 'Opens the list of faults on this print. The order you work in matters.' },
-      { at: '.panel-wrap', title: 'Tool notes', text: 'Settings and progress for the tool in your hand.' },
+      { at: '.panel-wrap', title: 'Tool controls', text: 'Settings and progress for the tool in your hand.' },
       { at: '#proof', title: 'Proof', text: 'When a step looks right, stamp it. Each proof is graded out of three stars and is final.' },
-      { at: '#btn-flip', title: 'Flip', text: 'Turns the print over to read the slip on its back.' },
-      { at: '.top-actions', title: 'Help, sound, archive', text: 'Replay this tour, mute the bench, or open past prints and the Tool lab.' },
+      { at: '#btn-flip', title: 'Flip', text: 'Turns the print over to read the slip on its back. A sideways swipe with the glove does the same.' },
+      { at: '.top-actions', title: 'Help, sound, archive', text: 'Replay this tour, switch the music and sounds, or open past prints and the Tool lab.' },
     ];
     const rects = stops.flatMap((s) => {
       const r = typeof s.at === 'string' ? document.querySelector(s.at)?.getBoundingClientRect() : s.at;
