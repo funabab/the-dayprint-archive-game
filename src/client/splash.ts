@@ -20,7 +20,7 @@ const boot = async () => {
 
   const go = $('go') as HTMLButtonElement;
   if (init.result) {
-    go.textContent = 'View record';
+    go.textContent = 'Result';
     $('invite').textContent = `Filed: ${gradeLabel(init.result.grade)} · ${init.result.grade.toFixed(1)}★`;
   }
   if (init.streak.current > 0) {

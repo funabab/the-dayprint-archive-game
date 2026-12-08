@@ -72,7 +72,7 @@ const compare = (v: ResultView) => {
   const paint = () => {
     left.replaceChildren(showBefore ? before : (yours ?? before));
     tagL.textContent = showBefore ? 'As it arrived' : 'Your print';
-    if (toggle) toggle.textContent = showBefore ? 'Back to your print' : 'See how it arrived';
+    if (toggle) toggle.textContent = showBefore ? 'Show mine' : 'Show before';
   };
   let at = 0.5;
   const set = (p: number) => {
@@ -222,7 +222,7 @@ export const renderResult = (v: ResultView): HTMLElement => {
                 sound.play('tap');
                 void share(shareText(ed, result));
               },
-            }, 'Share result')
+            }, 'Share')
           : null,
         v.mode === 'daily' && onReddit()
           ? h('button', {
@@ -234,10 +234,10 @@ export const renderResult = (v: ResultView): HTMLElement => {
                 toast(r.ok ? 'Posted to the discussion' : r.message ?? 'Could not post');
                 b.disabled = r.ok;
               },
-            }, 'Post to discussion')
+            }, 'Comment')
           : null,
-        h('button', { class: 'btn ghost', onclick: () => (sound.play('tap'), v.onPractice()) }, v.mode === 'daily' ? 'Practice this print' : 'Try again'),
-        h('button', { class: 'btn ghost', onclick: () => (sound.play('tap'), v.onArchive()) }, h('span', { class: 'ico', html: ICONS.drawer }), 'Archive drawer'),
+        h('button', { class: 'btn ghost', onclick: () => (sound.play('tap'), v.onPractice()) }, v.mode === 'daily' ? 'Practice' : 'Retry'),
+        h('button', { class: 'btn ghost', onclick: () => (sound.play('tap'), v.onArchive()) }, h('span', { class: 'ico', html: ICONS.drawer }), 'Archive'),
       ),
     ),
   );
