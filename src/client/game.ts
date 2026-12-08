@@ -4,7 +4,7 @@ import type { Edition, PlayResult, StepKind, StepResult, Vec2 } from '../shared/
 import { sound } from './audio';
 import { loadImage } from './engine/damage';
 import { luma } from './engine/raster';
-import { gradeLabel, gradeOf, scoreColorize, scoreHeal, scoreStep, scoreTone, type Verdict } from './engine/score';
+import { gradeLabel, gradeOf, scoreCast, scoreColorize, scoreHeal, scoreStep, scoreTone, stripPatches, type Verdict } from './engine/score';
 import { applyPose, IDENTITY_CAST, IDENTITY_TONE, Workbench } from './engine/workbench';
 import { loadModels, type ModelName } from './scene/assets';
 import { Bench, type HeldTool, type Hit } from './scene/bench';
@@ -539,32 +539,6 @@ class Game {
     this.panelRefresh();
   }
 
-  private patchReadout(): [number, number, number] | null {
-    const wb = this.wb;
-    const stripH = wb.h - wb.prep.photoHeight;
-    if (!stripH) return null;
-    const pad = Math.round(stripH * 0.18);
-    const n = 7;
-    const pw = (wb.w - pad * (n + 1)) / n;
-    const x0 = Math.round(pad + 3 * (pw + pad) + pw * 0.2);
-    const x1 = Math.round(x0 + pw * 0.6);
-    const y0 = wb.prep.photoHeight + pad + 2;
-    const y1 = wb.h - pad - 2;
-    let r = 0;
-    let g = 0;
-    let b = 0;
-    let c = 0;
-    for (let y = y0; y < y1; y++)
-      for (let x = x0; x < x1; x++) {
-        const o = (y * wb.w + x) * 4;
-        r += wb.display.data[o]!;
-        g += wb.display.data[o + 1]!;
-        b += wb.display.data[o + 2]!;
-        c++;
-      }
-    return [r / c, g / c, b / c];
-  }
-
   private balancePanel(resetBtn: HTMLElement) {
     const wb = this.wb;
     const cast = { ...wb.cast };
@@ -617,18 +591,18 @@ class Game {
     const lamp = h('span', { class: 'lv-lamp' });
     this.ui.panel.replaceChildren(
       pad,
-      h('div', { class: 'lv-side' }, h('div', { class: 'gauge' }, h('span', {}, 'Grey patch'), swatch), lamp),
+      h('div', { class: 'lv-side' }, h('div', { class: 'gauge' }, h('span', {}, 'Grey patches'), swatch), lamp),
       resetBtn,
     );
     this.panelRefresh = () => {
-      const v = this.patchReadout();
-      if (!v) return;
-      const [r, g, b] = v.map(Math.round) as [number, number, number];
-      swatch.style.background = `rgb(${r},${g},${b})`;
-      const spread = Math.max(r, g, b) - Math.min(r, g, b);
-      const lean = r - b > 4 ? 'Too warm' : b - r > 4 ? 'Too cool' : g - (r + b) / 2 > 3 ? 'Too green' : 'Too pink';
-      lamp.textContent = spread <= 4 ? 'Neutral' : lean;
-      lamp.className = `lv-lamp ${spread <= 4 ? 'ok' : ''}`;
+      const mid = stripPatches(wb, wb.display.data)[3];
+      if (mid) swatch.style.background = `rgb(${mid.map(Math.round).join(',')})`;
+      // the same reading the proof is graded on, so "Neutral" here means a clean proof
+      const v = scoreCast(wb);
+      const ok = v.stars === 3;
+      const lean = /warm/.test(v.note) ? 'Too warm' : /cool/.test(v.note) ? 'Too cool' : /green/.test(v.note) ? 'Too green' : /magenta/.test(v.note) ? 'Too pink' : 'Nearly there';
+      lamp.textContent = ok ? 'Neutral' : `${lean} · off by ${v.detail ?? '?'}`;
+      lamp.className = `lv-lamp ${ok ? 'ok' : ''}`;
       this.updateProof();
     };
     this.panelRefresh();
@@ -1276,19 +1250,19 @@ class Game {
     this.showResult(result, images, changes, streak, stats, false);
   }
 
-  private comparisonImages(withYours: boolean): [string, HTMLCanvasElement][] {
+  private comparisonImages(withYours: boolean) {
     const wb = this.wb;
     const max = 900;
-    const out: [string, HTMLCanvasElement][] = [];
-    if (withYours) out.push(['Your print', wb.renderFlat(wb.work, wb.pose, max)]);
-    out.push(['Before your work', wb.renderFlat(wb.prep.damaged, wb.startPose, max)]);
-    out.push(['Archive source', wb.renderFlat(wb.prep.truth, null, max)]);
-    return out;
+    return {
+      yours: withYours ? wb.renderFlat(wb.work, wb.pose, max) : null,
+      before: wb.renderFlat(wb.prep.damaged, wb.startPose, max),
+      archive: wb.renderFlat(wb.prep.truth, null, max),
+    };
   }
 
   private showResult(
     result: PlayResult,
-    images: [string, HTMLCanvasElement][],
+    images: { before: HTMLCanvasElement; archive: HTMLCanvasElement; yours: HTMLCanvasElement | null },
     changes: string[],
     streak: InitResponse['streak'] | null,
     stats: InitResponse['stats'] | null,
