@@ -69,20 +69,29 @@ const userExpiry = () => new Date(Date.now() + USER_TTL * 1000);
 
 /**
  * Records written before expiry was added have none. Redis here cannot list keys, so each player's
- * own records are given one the next time that player opens a post: every edition's result and kept
- * print, the streak, the settings and this post's comment marker. Once per player per 30 days.
+ * own records are given one when that player next opens a post: every edition's result and kept
+ * print, the streak, the settings and this post's comment marker.
+ *
+ * A player with no streak has never filed a print and has nothing to sweep, so a new player pays
+ * for two reads. The sweep is marked done only after it finishes, and a failure never reaches the
+ * caller: the game loads either way and the sweep is tried again on the next visit.
  */
-const backfillExpiry = async (userId: string, postId: string | undefined) => {
-  const first = await redis.set(`swept:${userId}`, '1', { nx: true, expiration: userExpiry() });
-  if (!first) return;
-  const keys = [
-    `streak:${userId}`,
-    `prefs:${userId}`,
-    ...(postId ? [`commented:${postId}:${userId}`] : []),
-    ...CATALOG_ROWS.flatMap(([id]) => [`result:${id}:${userId}`, `print:${id}:${userId}`]),
-  ];
-  for (let i = 0; i < keys.length; i += 100) {
-    await Promise.all(keys.slice(i, i + 100).map((k) => redis.expire(k, USER_TTL)));
+const backfillExpiry = async (userId: string, postId: string | undefined): Promise<void> => {
+  try {
+    const [done, streak] = await Promise.all([redis.get(`swept:${userId}`), redis.get(`streak:${userId}`)]);
+    if (done || !streak) return;
+    const keys = [
+      `streak:${userId}`,
+      `prefs:${userId}`,
+      ...(postId ? [`commented:${postId}:${userId}`] : []),
+      ...CATALOG_ROWS.flatMap(([id]) => [`result:${id}:${userId}`, `print:${id}:${userId}`]),
+    ];
+    for (let i = 0; i < keys.length; i += 100) {
+      await Promise.all(keys.slice(i, i + 100).map((k) => redis.expire(k, USER_TTL)));
+    }
+    await redis.set(`swept:${userId}`, '1', { expiration: userExpiry() });
+  } catch (error) {
+    console.error('expiry backfill failed', error);
   }
 };
 
@@ -142,7 +151,6 @@ api.get('/init', async (c) => {
   const { postId, userId, postData } = context;
   const { edition, playDay } = editionFromPostData(postData);
   try {
-    if (userId) await backfillExpiry(userId, postId);
     const [username, result, streak, stats, prefs, draft] = await Promise.all([
       reddit.getCurrentUsername(),
       userId ? readJson<PlayResult | null>(`result:${edition.id}:${userId}`, null) : Promise.resolve(null),
@@ -150,6 +158,8 @@ api.get('/init', async (c) => {
       readStats(edition.id),
       readPrefs(userId),
       userId ? readJson<Draft | null>(`draft:${edition.id}:${userId}`, null) : Promise.resolve(null),
+      // alongside the reads, not ahead of them
+      userId ? backfillExpiry(userId, postId) : Promise.resolve(),
     ]);
     return c.json<InitResponse>({
       type: 'init',
