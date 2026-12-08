@@ -25,12 +25,37 @@ type SoundName =
 
 const STORE_KEY = 'dayprint:sound';
 
+/** all: music and effects. sfx: effects only. off: silent. */
+export type SoundMode = 'all' | 'sfx' | 'off';
+
+const readMode = (): SoundMode => {
+  const v = localStorage.getItem(STORE_KEY);
+  return v === 'off' ? 'off' : v === 'sfx' ? 'sfx' : 'all';
+};
+
+const midi = (n: number) => 440 * Math.pow(2, (n - 69) / 12);
+
+/** A slow four-bar loop. Each bar: bass note, chord tones for the pad and the keys, and notes the melody may land on. */
+const BARS: { bass: number; chord: number[]; lead: number[] }[] = [
+  { bass: 48, chord: [60, 64, 67, 71], lead: [76, 79, 83, 74] }, // Cmaj7
+  { bass: 45, chord: [57, 60, 64, 67], lead: [72, 76, 79, 81] }, // Am7
+  { bass: 41, chord: [57, 60, 64, 65], lead: [72, 77, 81, 76] }, // Fmaj7
+  { bass: 43, chord: [59, 62, 64, 67], lead: [74, 79, 71, 76] }, // G6
+];
+const BEAT = 60 / 68;
+
 class Sound {
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
   private noise: AudioBuffer | null = null;
   private room: AudioBufferSourceNode | null = null;
-  enabled = localStorage.getItem(STORE_KEY) !== 'off';
+  mode: SoundMode = readMode();
+  enabled = this.mode !== 'off';
+  private musicBus: GainNode | null = null;
+  private musicTimer = 0;
+  private nextBar = 0;
+  private bar = 0;
+  private seed = 20261208;
   private lastPlay = new Map<SoundName, number>();
 
   /** Must be called from a user gesture. */
@@ -47,14 +72,111 @@ class Sound {
       const d = this.noise.getChannelData(0);
       for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
       this.startRoom();
+      this.startMusic();
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden) void this.ctx?.suspend();
+        else void this.ctx?.resume();
+      });
     }
-    if (this.ctx.state === 'suspended') void this.ctx.resume();
+    if (this.ctx.state === 'suspended' && !document.hidden) void this.ctx.resume();
   }
 
-  setEnabled(on: boolean) {
-    this.enabled = on;
-    localStorage.setItem(STORE_KEY, on ? 'on' : 'off');
-    if (this.master && this.ctx) this.master.gain.setTargetAtTime(on ? 0.7 : 0, this.ctx.currentTime, 0.05);
+  /** Steps through music and effects, effects only, silent. */
+  cycle(): SoundMode {
+    this.mode = this.mode === 'all' ? 'sfx' : this.mode === 'sfx' ? 'off' : 'all';
+    this.enabled = this.mode !== 'off';
+    localStorage.setItem(STORE_KEY, this.mode);
+    if (this.master && this.ctx) this.master.gain.setTargetAtTime(this.enabled ? 0.7 : 0, this.ctx.currentTime, 0.05);
+    if (this.musicBus && this.ctx) this.musicBus.gain.setTargetAtTime(this.mode === 'all' ? 1 : 0, this.ctx.currentTime, 0.4);
+    return this.mode;
+  }
+
+  /* ---------------------------------------------------------------- music */
+
+  private rnd() {
+    this.seed = (this.seed * 16807) % 2147483647;
+    return this.seed / 2147483647;
+  }
+
+  /**
+   * Background music, written here instead of shipped as a file: soft keys over a
+   * slow pad, picked afresh each bar so it never quite repeats.
+   */
+  private startMusic() {
+    const { ctx, master } = this;
+    if (!ctx || !master) return;
+    const bus = ctx.createGain();
+    bus.gain.value = this.mode === 'all' ? 1 : 0;
+    const warm = ctx.createBiquadFilter();
+    warm.type = 'lowpass';
+    warm.frequency.value = 2400;
+    // one soft echo for a sense of room
+    const echo = ctx.createDelay(1);
+    echo.delayTime.value = BEAT * 0.75;
+    const back = ctx.createGain();
+    back.gain.value = 0.26;
+    bus.connect(warm).connect(master);
+    warm.connect(echo).connect(back).connect(warm);
+    this.musicBus = bus;
+    this.nextBar = ctx.currentTime + 0.6;
+    this.musicTimer = window.setInterval(() => this.scheduleMusic(), 250);
+  }
+
+  private scheduleMusic() {
+    const { ctx } = this;
+    if (!ctx || ctx.state !== 'running') return;
+    // after a pause, pick up from now and do not replay the bars that were missed
+    if (this.nextBar < ctx.currentTime - 0.1) this.nextBar = ctx.currentTime + 0.2;
+    while (this.nextBar < ctx.currentTime + 0.8) {
+      if (this.mode === 'all') this.playBar(BARS[this.bar % BARS.length]!, this.nextBar, this.bar);
+      this.nextBar += BEAT * 4;
+      this.bar++;
+    }
+  }
+
+  private voice(freq: number, at: number, dur: number, gain: number, attack: number, type: OscillatorType = 'sine') {
+    const { ctx, musicBus } = this;
+    if (!ctx || !musicBus) return;
+    const o = ctx.createOscillator();
+    o.type = type;
+    o.frequency.value = freq;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, at);
+    g.gain.exponentialRampToValueAtTime(gain, at + attack);
+    g.gain.exponentialRampToValueAtTime(0.0001, at + dur);
+    o.connect(g).connect(musicBus);
+    o.start(at);
+    o.stop(at + dur + 0.05);
+  }
+
+  /** An electric-piano-like note: a sine with a quiet octave above that dies sooner. */
+  private key(note: number, at: number, gain: number, dur = 1.9) {
+    this.voice(midi(note), at, dur, gain, 0.012);
+    this.voice(midi(note + 12), at, dur * 0.45, gain * 0.22, 0.008, 'triangle');
+  }
+
+  private playBar(b: { bass: number; chord: number[]; lead: number[] }, at: number, index: number) {
+    const len = BEAT * 4;
+    // pad: the chord swells in and out under everything
+    for (const n of b.chord) this.voice(midi(n), at, len * 1.08, 0.017, len * 0.4, 'triangle');
+    // bass on one, and a lighter push before three
+    this.voice(midi(b.bass), at, BEAT * 2.4, 0.075, 0.03);
+    this.voice(midi(b.bass), at + BEAT * 2.5, BEAT * 1.3, 0.04, 0.03);
+    // keys: broken chord in eighths, with rests so it breathes
+    for (let i = 0; i < 8; i++) {
+      if (i > 0 && this.rnd() < 0.38) continue;
+      const n = b.chord[(i * 2 + (index % 2)) % b.chord.length]!;
+      const late = i % 2 ? BEAT * 0.06 : 0;
+      this.key(n, at + i * BEAT * 0.5 + late + this.rnd() * 0.012, 0.03 + this.rnd() * 0.012);
+    }
+    // a few melody notes most bars, none on every fourth
+    if (index % 4 !== 3) {
+      let t = this.rnd() < 0.5 ? 0 : BEAT;
+      while (t < len - BEAT * 0.5) {
+        this.key(b.lead[Math.floor(this.rnd() * b.lead.length)]!, at + t, 0.034, 2.4);
+        t += BEAT * (this.rnd() < 0.45 ? 1 : this.rnd() < 0.6 ? 1.5 : 2);
+      }
+    }
   }
 
   /** Very quiet room tone: filtered noise, like a reading room with the window open. */
@@ -203,6 +325,7 @@ class Sound {
   stopRoom() {
     this.room?.stop();
     this.room = null;
+    window.clearInterval(this.musicTimer);
   }
 }
 
