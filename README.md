@@ -97,7 +97,7 @@ The downloaded source images (`tools/editions/cache/`) and the review sheet are 
 - One filed result per user per post, stored in Redis (first result wins).
 - Daily streaks, counted in UTC days.
 - Grade distribution for each print.
-- Share sheet, plus an optional "post to discussion" comment made as the user.
+- Share sheet, plus an optional "Comment my score" button. The comment is made from the player's own account, only when they press it, as a reply under one stickied results comment on the post.
 - A daily print left half-way reopens at the step you were on, with the print as you left it.
 - Practice replays of past editions, which don't affect the streak.
 - A Tool lab with one practice sheet per tool.
@@ -113,7 +113,7 @@ npm run build
 npm run dev          # devvit playtest (uploads to a test subreddit)
 ```
 
-On Reddit everything a player keeps is in Redis: results, streaks, stats, settings (intro seen, sound mode), practice bests and the filed print. The webview's address changes with each app version, so browser storage is not relied on there. The local preview falls back to localStorage for all of these. Useful URLs:
+On Reddit everything a player keeps is in Redis, and every key that carries a player's id expires 30 days after it was last written: results, streaks, stats, settings (intro seen, sound mode), practice bests and the filed print. The webview's address changes with each app version, so browser storage is not relied on there. The local preview falls back to localStorage for all of these. Useful URLs:
 
 - `game.html?edition=lab-tear` (also `lab-dust`, `lab-heal`, `lab-tone`, `lab-cast`, `lab-colorize`): test a single tool.
 - `game.html?day=2026-12-17`: play the print for a date.
@@ -135,3 +135,9 @@ The tools and desk props in `public/models/` are low-poly models made in Blender
 - Photographs: public-domain and CC0 images from the collections named under Editions. Each result screen credits the print and links to its record.
 - Fonts: [Patrick Hand](https://fonts.google.com/specimen/Patrick+Hand) and [Lilita One](https://fonts.google.com/specimen/Lilita+One) (SIL Open Font License 1.1), and [Special Elite](https://fonts.google.com/specimen/Special+Elite) (Apache License 2.0).
 - Code: see `LICENSE`.
+
+The full licence texts and copyright notices for the fonts are in `public/fonts/`.
+
+## Reporting a problem
+
+If a print is wrong, offensive or miscredited, or the game misbehaves, [message the moderators of r/DayprintArchive](https://www.reddit.com/message/compose?to=r/DayprintArchive). The same link is in the game under How to play.
