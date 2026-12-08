@@ -1,6 +1,6 @@
 {
   "$schema": "https://developers.reddit.com/schema/config-file.v1.json",
-  "name": "dayprint-archive",
+  "name": "dayprintarchive",
   "post": {
     "dir": "dist/client",
     "entrypoints": {
@@ -22,7 +22,10 @@
   },
   "permissions": {
     "redis": true,
-    "reddit": { "enable": true, "scope": "user" }
+    "reddit": {
+      "enable": true,
+      "scope": "user"
+    }
   },
   "menu": {
     "items": [
