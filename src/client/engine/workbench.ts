@@ -412,6 +412,32 @@ export class Workbench {
 
   private healIdx: Uint32Array | null = null;
 
+  /** Whether damage the pen is meant to treat still shows within `radius` of a point on the print. */
+  damageUnder(local: Vec2, radius: number): boolean {
+    const { w, h } = this;
+    const m = this.prep.healMask;
+    const truth = this.prep.truth.data;
+    const dmg = this.prep.damaged.data;
+    const work = this.work.data;
+    const r = Math.max(2, radius);
+    const [cx, cy] = local;
+    const x0 = Math.max(0, Math.floor(cx - r));
+    const y0 = Math.max(0, Math.floor(cy - r));
+    const x1 = Math.min(w - 1, Math.ceil(cx + r));
+    const y1 = Math.min(h - 1, Math.ceil(cy + r));
+    for (let y = y0; y <= y1; y++) {
+      for (let x = x0; x <= x1; x++) {
+        if ((x - cx) ** 2 + (y - cy) ** 2 > r * r) continue;
+        const i = y * w + x;
+        if (!m[i]) continue;
+        const o = i * 4 + 1;
+        const was = Math.abs(dmg[o]! - truth[o]!);
+        if (was > 18 && Math.abs(work[o]! - truth[o]!) > was * 0.5) return true;
+      }
+    }
+    return false;
+  }
+
   /** Share of the fixed damage still showing (1 = untouched, 0 = all retouched). */
   healLeft(): number {
     const truth = this.prep.truth.data;

@@ -66,6 +66,8 @@ type Gesture =
   | { kind: 'puff'; last: number }
   | { kind: 'sweep'; last: Vec2 }
   | { kind: 'paint'; last: Vec2; frag: 0 | 1 }
+  | { kind: 'source'; hit: Hit }
+  | { kind: 'pending'; x0: number; y0: number; hit: Hit; sx: number; sy: number }
   | { kind: 'pinch'; d0: number; z0: number; mx: number; my: number }
   | { kind: 'none' };
 
@@ -114,6 +116,11 @@ class Game {
   private cheered = new Set<string>();
   private refreshQueued = false;
   private warnedFixedA = false;
+  /** The result screen of the print on the bench, kept so the archive drawer can hand back to it. */
+  private resultSheet: HTMLElement | null = null;
+  private toldSeek = false;
+  private dwell = 0;
+  private lastTouch: PointerEvent | null = null;
   private settleAnim = 0;
   private tourAt = -1;
   private meterAt = 0;
@@ -183,6 +190,7 @@ class Game {
     this.cheered.clear();
     this.combo = 0;
     this.finished = false;
+    this.resultSheet = null;
     this.order = mode === 'lab' ? ed.steps : [];
     this.draft = [];
     this.diagnosis = null;
@@ -805,18 +813,26 @@ class Game {
       }
       case 'bulb': {
         if (!hit) break;
-        this.doPuff(hit);
-        this.gesture = { kind: 'puff', last: performance.now() };
+        this.pressStroke(e, hit);
         break;
       }
       case 'brush': {
         if (!hit) break;
         this.gesture = { kind: 'sweep', last: hit.world };
         this.bench.aimTool(hit.world, true);
+        this.touchLens(e, hit, 40);
         break;
       }
       case 'pen': {
         if (!hit) break;
+        if (e.pointerType === 'touch' && (this.pickingSource || !wb.source)) {
+          // a finger hides the spot: aim in the bubble, and the sample is taken on release
+          this.gesture = { kind: 'source', hit };
+          this.bench.aimTool(hit.world, true);
+          this.bench.showCursor(hit.world, this.brush.pen, '#e2533f');
+          this.touchLens(e, hit, this.brush.pen, '#e2533f');
+          break;
+        }
         if (this.pickingSource || !wb.source) {
           wb.setSource(hit.local);
           this.sourceFrag = hit.frag;
@@ -826,31 +842,93 @@ class Game {
           this.renderPanel();
           break;
         }
-        if (wb.beginHeal(hit.local)) {
-          this.gesture = { kind: 'paint', last: hit.local, frag: hit.frag };
-          wb.healDab(hit.local, this.brush.pen);
-          sound.play('pen');
-          this.bench.aimTool(hit.world, true);
-          this.bench.showSource(this.sourceWorld(hit.local, hit.frag));
-        }
+        this.pressStroke(e, hit);
         break;
       }
       case 'tint': {
         if (!hit) break;
-        this.gesture = { kind: 'paint', last: hit.local, frag: hit.frag };
-        wb.tintDab(hit.local, this.brush.tint, this.tintRegion, this.tintErase);
-        sound.play('tint');
-        this.bench.aimTool(hit.world, true);
+        this.pressStroke(e, hit);
         break;
       }
     }
     this.updateProof();
   }
 
+  /**
+   * A press with the bulb, the pen or the tint brush. A mouse starts work at once. A finger may be
+   * the first of a pinch, so by touch the work waits until the finger moves or lifts: a pinch then
+   * leaves no puff, no dab, and the pen's sample where it was.
+   */
+  private pressStroke(e: PointerEvent, hit: Hit) {
+    if (e.pointerType !== 'touch') {
+      this.beginStroke(e, hit);
+      return;
+    }
+    this.gesture = { kind: 'pending', x0: e.clientX, y0: e.clientY, hit, sx: e.clientX, sy: e.clientY };
+    if (this.tool === 'pen') {
+      this.seek(e, hit);
+      if (!this.toldSeek) {
+        this.toldSeek = true;
+        this.flash('Slide onto the scratch. The pen starts when it touches it.');
+      }
+      return;
+    }
+    this.bench?.aimTool(hit.world, true);
+    this.touchLens(e, hit, this.tool === 'bulb' ? 55 : this.brush.tint, this.tool === 'tint' ? '#e8a35a' : '#ffffff');
+  }
+
+  /** How close the middle of the pen's ring must come to a scratch before the pen starts. */
+  private penReach() {
+    return this.brush.pen * 0.6;
+  }
+
+  /**
+   * The pen under a finger, on its way to a scratch: it shows where it is and paints nothing.
+   * It starts by itself on the first damage it touches, or where it has been held still.
+   */
+  private seek(e: PointerEvent, hit: Hit) {
+    const faint = 'rgba(255,255,255,0.45)';
+    this.lastTouch = e;
+    this.bench?.aimTool(hit.world, true);
+    this.bench?.showCursor(hit.world, this.brush.pen, faint);
+    this.touchLens(e, hit, this.brush.pen, faint);
+    window.clearTimeout(this.dwell);
+    this.dwell = window.setTimeout(() => {
+      const g = this.gesture;
+      if (g.kind === 'pending' && this.tool === 'pen' && this.lastTouch) this.beginStroke(this.lastTouch, g.hit);
+    }, 450);
+  }
+
+  private beginStroke(e: PointerEvent, hit: Hit) {
+    window.clearTimeout(this.dwell);
+    const wb = this.wb;
+    if (!this.bench) return;
+    this.gesture = { kind: 'none' };
+    if (this.tool === 'bulb') {
+      this.doPuff(hit);
+      this.gesture = { kind: 'puff', last: performance.now() };
+      this.touchLens(e, hit, 55);
+    } else if (this.tool === 'pen') {
+      if (!wb.beginHeal(hit.local)) return;
+      this.gesture = { kind: 'paint', last: hit.local, frag: hit.frag };
+      wb.healDab(hit.local, this.brush.pen);
+      sound.play('pen');
+      this.bench.aimTool(hit.world, true);
+      this.bench.showSource(this.sourceWorld(hit.local, hit.frag));
+      this.touchLens(e, hit, this.brush.pen);
+    } else if (this.tool === 'tint') {
+      this.gesture = { kind: 'paint', last: hit.local, frag: hit.frag };
+      wb.tintDab(hit.local, this.brush.tint, this.tintRegion, this.tintErase);
+      sound.play('tint');
+      this.bench.aimTool(hit.world, true);
+      this.touchLens(e, hit, this.brush.tint, '#e8a35a');
+    }
+  }
+
   private onMove(e: PointerEvent) {
     if (!this.bench || this.finished) return;
     if (this.pointers.has(e.pointerId)) this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    const g = this.gesture;
+    let g = this.gesture;
     if (g.kind === 'pinch') {
       const [a, b] = [...this.pointers.values()] as [{ x: number; y: number }, { x: number; y: number } | undefined];
       if (!b) return;
@@ -890,6 +968,25 @@ class Game {
       return;
     }
 
+    if (g.kind === 'pending') {
+      if (Math.hypot(e.clientX - g.x0, e.clientY - g.y0) < 8) return;
+      // the finger is drawing, not pinching
+      if (this.tool === 'pen') {
+        if (!hit) return;
+        g.hit = hit;
+        if (!wb.damageUnder(hit.local, this.penReach())) {
+          // still travelling: a finger's tremor does not count as moving
+          if (Math.hypot(e.clientX - g.sx, e.clientY - g.sy) > 4) {
+            g.sx = e.clientX;
+            g.sy = e.clientY;
+            this.seek(e, hit);
+          } else this.touchLens(e, hit, this.brush.pen, 'rgba(255,255,255,0.45)');
+          return;
+        }
+        this.beginStroke(e, hit);
+      } else this.beginStroke(e, g.hit);
+      g = this.gesture;
+    }
     switch (g.kind) {
       case 'tilt': {
         const dx = e.clientX - g.x0;
@@ -922,10 +1019,19 @@ class Game {
         this.bench.aimTool(plane, true);
         break;
       }
+      case 'source': {
+        if (!hit) break;
+        g.hit = hit;
+        this.bench.aimTool(hit.world, true);
+        this.bench.showCursor(hit.world, this.brush.pen, '#e2533f');
+        this.touchLens(e, hit, this.brush.pen, '#e2533f');
+        break;
+      }
       case 'puff': {
         if (hit) {
           this.bench.aimTool(hit.world, true);
           this.bench.showCursor(hit.world, 55);
+          this.touchLens(e, hit, 55);
           if (performance.now() - g.last > 240) {
             g.last = performance.now();
             this.doPuff(hit);
@@ -948,6 +1054,7 @@ class Game {
         g.last = hit.world;
         this.bench.aimTool(hit.world, true);
         this.bench.showCursor(hit.world, 40);
+        this.touchLens(e, hit, 40);
         break;
       }
       case 'paint': {
@@ -972,6 +1079,7 @@ class Game {
         if (this.tool === 'pen') {
           this.bench.showSource(this.sourceWorld(hit.local, hit.frag));
         }
+        this.touchLens(e, hit, r, this.tool === 'pen' ? '#ffffff' : '#e8a35a');
         if (performance.now() - this.meterAt > 180) this.strokeMeter();
         break;
       }
@@ -990,11 +1098,17 @@ class Game {
 
   private onUp(e: PointerEvent, cancelled = false) {
     if (!this.bench) return;
+    window.clearTimeout(this.dwell);
     this.pointers.delete(e.pointerId);
-    const g = this.gesture;
+    let g = this.gesture;
     if (g.kind === 'pinch') {
       if (this.pointers.size < 2) this.gesture = { kind: 'none' };
       return;
+    }
+    if (g.kind === 'pending') {
+      // a tap: one puff or one dab where the finger was; the pen dabs only on damage
+      if (!cancelled && (this.tool !== 'pen' || this.wb.damageUnder(g.hit.local, this.penReach()))) this.beginStroke(e, g.hit);
+      g = this.gesture;
     }
     const wb = this.wb;
     switch (g.kind) {
@@ -1021,6 +1135,15 @@ class Game {
         if (!cancelled && Math.hypot(e.clientX - g.x0, e.clientY - g.y0) < 6) this.togglePin(e, g.hit);
         this.renderPanel();
         break;
+      case 'source':
+        if (cancelled) break;
+        wb.setSource(g.hit.local);
+        this.sourceFrag = g.hit.frag;
+        this.pickingSource = false;
+        sound.play('pin');
+        this.bench.showSource(this.sourceWorld());
+        this.renderPanel();
+        break;
       case 'paint':
         if (this.tool === 'pen') {
           wb.endHeal();
@@ -1033,6 +1156,7 @@ class Game {
         break;
     }
     this.gesture = { kind: 'none' };
+    if (this.lensRing) this.ui.lens.hidden = true;
     if (e.pointerType !== 'mouse') {
       this.bench.aimTool(null, false);
       this.bench.showCursor(null);
@@ -1041,10 +1165,11 @@ class Game {
   }
 
   private cancelGesture() {
+    window.clearTimeout(this.dwell);
     const g = this.gesture;
     if (g.kind === 'dragB') this.bench?.setLift(1, 0);
     if (g.kind === 'paint' && this.tool === 'pen') this.wb.endHeal();
-    if (g.kind === 'loupe') this.ui.lens.hidden = true;
+    if (g.kind === 'loupe' || this.lensRing) this.ui.lens.hidden = true;
     this.gesture = { kind: 'none' };
   }
 
@@ -1148,10 +1273,23 @@ class Game {
 
   private lensAt: { x: number; y: number; hit: Hit | null } | null = null;
 
-  private showLens(x: number, y: number, hit: Hit | null) {
+  /** Set while the lens is the working bubble of a touch tool: the tool's reach in print pixels, and its colour. */
+  private lensRing: { r: number; color: string } | null = null;
+
+  private showLens(x: number, y: number, hit: Hit | null, ring: { r: number; color: string } | null = null) {
     this.lensAt = { x, y, hit };
+    this.lensRing = ring;
     this.ui.lens.hidden = !hit;
     this.positionLens();
+  }
+
+  /**
+   * A finger covers the spot a tool is working on, so on a touch screen the lens opens beside the
+   * finger and shows what is under it, with the tool's reach drawn as a ring.
+   */
+  private touchLens(e: PointerEvent, hit: Hit | null, r: number, color = '#ffffff') {
+    if (e.pointerType !== 'touch') return;
+    this.showLens(e.clientX, e.clientY, hit, { r, color });
   }
 
   private positionLens() {
@@ -1159,12 +1297,24 @@ class Game {
     if (!l || this.ui.lens.hidden || !l.hit || !this.bench) return;
     const size = 168;
     const r = this.root.getBoundingClientRect();
-    this.ui.lens.style.transform = `translate(${l.x - r.left - size / 2}px, ${l.y - r.top - size - 28}px)`;
+    const ring = this.lensRing;
+    let left = l.x - r.left - size / 2;
+    let top = l.y - r.top - size - 28;
+    if (ring) {
+      // the working bubble stays on screen: above the finger, or beside it near the top edge
+      if (top < 4) {
+        top = Math.max(4, l.y - r.top - size / 2);
+        left = l.x - r.left > r.width / 2 ? l.x - r.left - size - 44 : l.x - r.left + 44;
+      }
+      left = Math.max(4, Math.min(r.width - size - 4, left));
+    }
+    this.ui.lens.style.transform = `translate(${left}px, ${top}px)`;
     const c = this.ui.lensCanvas;
     const x = c.getContext('2d')!;
-    const span = 64;
+    // the loupe magnifies hard; the working bubble shows the tool's whole reach and some room round it
+    const span = ring ? Math.max(120, ring.r * 2.8) : 64;
     const [lx, ly] = l.hit.local;
-    x.imageSmoothingEnabled = false;
+    x.imageSmoothingEnabled = !!ring;
     x.clearRect(0, 0, c.width, c.height);
     x.drawImage(this.bench.paper, lx + this.bench.m - span / 2, ly + this.bench.m - span / 2, span, span, 0, 0, c.width, c.height);
     // loose dust is not in the texture; draw it so the lens tells the truth
@@ -1182,6 +1332,19 @@ class Game {
       x.beginPath();
       x.arc(dx, dy, (s.size / span) * c.width * 0.5, 0, Math.PI * 2);
       x.fill();
+    }
+    if (ring) {
+      const cx = c.width / 2;
+      const cy = c.height / 2;
+      const rr = (ring.r / span) * c.width;
+      const strokes: [number, string][] = [[4, 'rgba(0,0,0,0.55)'], [2, ring.color]];
+      for (const [w, style] of strokes) {
+        x.lineWidth = w;
+        x.strokeStyle = style;
+        x.beginPath();
+        x.arc(cx, cy, rr, 0, Math.PI * 2);
+        x.stroke();
+      }
     }
   }
 
@@ -1638,7 +1801,8 @@ class Game {
       onPractice: () => void this.start(this.ed, this.mode === 'lab' ? 'lab' : 'practice').then(() => this.showAccession()),
       onArchive: () => this.openArchive(),
     });
-    this.ui.overlay.replaceChildren(h('div', { class: 'sheet' }, el));
+    this.resultSheet = h('div', { class: 'sheet' }, el);
+    this.ui.overlay.replaceChildren(this.resultSheet);
   }
 
   private async showPreviousResult(result: PlayResult) {
@@ -1807,7 +1971,9 @@ class Game {
     const close = () => {
       sound.play('tap');
       this.ui.overlay.replaceChildren();
-      if (this.finished && this.mode === 'daily' && this.init.result) void this.showPreviousResult(this.init.result);
+      // a finished print has nothing left to do on the bench: closing the drawer goes back to its result
+      if (this.finished && this.resultSheet) this.ui.overlay.replaceChildren(this.resultSheet);
+      else if (this.finished && this.mode === 'daily' && this.init.result) void this.showPreviousResult(this.init.result);
     };
     const folder = (ed: Entry, mode: Mode, i: number) => {
       const today = ed.id === this.init.editionId && mode !== 'lab';
