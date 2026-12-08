@@ -236,10 +236,10 @@ export const renderResult = (v: ResultView): HTMLElement => {
                 const b = e.currentTarget as HTMLButtonElement;
                 b.disabled = true;
                 const r = await api.comment(shareText(ed, result));
-                toast(r.ok ? 'Posted to the discussion' : r.message ?? 'Could not post');
+                toast(r.ok ? 'Posted under the results comment, from your account' : r.message ?? 'Could not post');
                 b.disabled = r.ok;
               },
-            }, 'Comment')
+            }, 'Comment my score')
           : null,
         h('button', { class: 'btn ghost', onclick: () => (sound.play('tap'), v.onPractice()) }, v.mode === 'daily' ? 'Practice' : 'Retry'),
         h('button', { class: 'btn ghost', onclick: () => (sound.play('tap'), v.onArchive()) }, h('span', { class: 'ico', html: ICONS.drawer }), 'Archive'),

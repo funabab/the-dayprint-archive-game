@@ -271,6 +271,32 @@ api.post('/print', async (c) => {
   return c.json<PrintResponse>({ type: 'print', url: stored ? url : ((await redis.get(key)) ?? null) });
 });
 
+const isCommentId = (id: string): id is `t1_${string}` => id.startsWith('t1_');
+
+/** The post's stickied "results" comment, made by the app the first time a player posts a result. */
+const scoreThread = async (postId: `t3_${string}`): Promise<`t1_${string}` | `t3_${string}`> => {
+  const key = `scores:${postId}`;
+  const known = await redis.get(key);
+  if (known && isCommentId(known)) return known;
+  const thread = await reddit.submitComment({
+    id: postId,
+    text: 'Results for this print. Players who choose "Comment my score" in the game reply here. No years, no spoilers.',
+  });
+  // two players can get here together: the first thread stays, the second is taken back
+  const first = await redis.set(key, thread.id, { nx: true });
+  if (!first) {
+    await thread.delete();
+    const kept = await redis.get(key);
+    return kept && isCommentId(kept) ? kept : postId;
+  }
+  try {
+    await thread.distinguish(true);
+  } catch (error) {
+    console.error('could not sticky the results comment', error);
+  }
+  return thread.id;
+};
+
 api.post('/comment', async (c) => {
   const { postId, userId } = context;
   if (!postId || !userId) return c.json<CommentResponse>({ type: 'comment', ok: false, message: 'Log in to comment.' }, 401);
@@ -281,8 +307,10 @@ api.post('/comment', async (c) => {
   const key = `commented:${postId}:${userId}`;
   const claimed = await redis.set(key, '1', { nx: true });
   if (!claimed) return c.json<CommentResponse>({ type: 'comment', ok: false, message: 'Already posted to the discussion' }, 409);
+  await redis.expire(key, USER_TTL);
   try {
-    await reddit.submitComment({ id: postId, text: body, runAs: 'USER' });
+    // Reddit asks for score comments to sit under one stickied comment, out of the way of the discussion
+    await reddit.submitComment({ id: await scoreThread(postId), text: body, runAs: 'USER' });
     return c.json<CommentResponse>({ type: 'comment', ok: true });
   } catch (error) {
     await redis.del(key);
