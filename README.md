@@ -20,14 +20,14 @@ The final inspection re-scores the finished print and reports anything a later s
 
 ## Tools
 
-The tools lie on cloth rolls on the desk beside the print. Tap one to pick it up, and tap it again to put it down. Options for the tool in hand appear in a note at the bottom centre. The work order opens from a button and is hidden otherwise.
+The tools lie on cloth rolls on the desk beside the print. Tap one to pick it up, and tap it again to put it down. Controls for the tool in hand sit on a short wooden strip at the bottom centre. With the glove on there are no controls: drag to tilt the print (it settles flat when you let go) and swipe sideways to turn it over. The work order opens from a button and is hidden otherwise.
 
 | Tool | Fault | What you do |
 | --- | --- | --- |
 | Tweezers | Torn print | Drag the loose piece, pin one feature, swing until a second feature lines up. Seats magnetically when close. |
 | Air bulb / soft brush | Loose dust | Puff flecks off. Tilting the print shows their shadows. Marks that don't move are in the emulsion. |
-| Retouch pen | Scratches, fixed specks | Pick clean texture beside the damage, then paint over it. |
-| Levels | Faded tone | Shadows, midtones and highlights, with a histogram and clipping preview. |
+| Retouch pen | Scratches, fixed specks | Tap clean texture beside the damage, then paint over it. The source keeps its distance from the pen across strokes until you pick a new one. |
+| Levels | Faded tone | Slide the black, mid and white markers under the histogram in to the ends of the hill. Bars outside the markers turn red: that detail is clipped. |
 | Balance | Colour cast | Drag the puck until the grey control patch reads neutral. |
 | Tint brush | Colourization | Paint only where a document records the colour. Each region cites its evidence. Areas with no colour record are marked unknown and should stay untinted. |
 
@@ -79,7 +79,7 @@ Local preview falls back to localStorage for results, streaks and stats. Useful 
 
 ### 3D assets
 
-The tools and desk props in `public/models/` are low-poly models made in Blender and exported as GLB. Every tool has a model, including the cotton glove (inspect), the step wedge (levels) and the colour gels (balance), because the models on the desk are the tool menu. Tools are authored with the grip at the origin and the working tip at +Y, so the game can put the tip exactly under the pointer. In three.js they use toon materials, with a shadow-mapped sun and painted window light on the desk. All sound is synthesized with WebAudio at runtime; the game ships no audio files.
+The tools and desk props in `public/models/` are low-poly models made in Blender and exported as GLB. Every tool has a model, including the cotton glove (inspect), the step wedge (levels) and the colour dial (balance), because the models on the desk are the tool menu. Tools are authored with the grip at the origin and the working tip at +Y, so the game can put the tip exactly under the pointer. In three.js they use toon materials, with a shadow-mapped sun and painted window light on the desk. Shafts of window light and drifting dust are drawn over the desk. All sound is synthesized with WebAudio at runtime, including the background music (soft keys over a pad, varied each bar); the game ships no audio files. The sound button steps through music and effects, effects only, and off.
 
 ## Credits and licences
 
