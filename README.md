@@ -2,13 +2,16 @@
 
 A daily photo-restoration game for Reddit, built on Devvit Web.
 
-Each day a post brings one damaged historical photograph from that date. You restore it on a small 3D workbench. Each fault needs the right tool, and the order of your steps matters. When the print is filed, the game shows the archive original, what happened that day, and links to the holding institution.
+Each day a post brings one damaged historical photograph from that date. Nobody tells you what it shows, which year it is from, or what is wrong with it. You examine it on a small 3D workbench, write its work order, restore it, and say which year it was taken. When the print is filed, the game shows the archive original, what happened that day, and a link to the holding institution.
 
 ## How a print plays
 
-1. **Inspect.** Tilt the print under the lamp, flip it to read the slip on the back, and use the loupe.
-2. **Treat.** The work order lists the faults on today's print. Each fault has its own tool.
-3. **Proof.** Each step is graded 0–3 stars and the proof is final. The grade for the print is the average of its steps.
+1. **Examine.** Tilt the print under the lamp, flip it to read the slip on the back, and use the loupe.
+2. **Write the work order.** Tick the faults you found, in the order you will treat them. Each missed fault and each fault that is not there costs a star. Missed faults are added to the end of the order, and the order is binding.
+3. **Treat and proof.** Each fault has its own tool. Each step is graded 0–3 stars and the proof is final.
+4. **Date it.** Say which year the print is from: within a year is three stars, within five is two, within fifteen is one.
+
+The grade for the print is the average of the work order, the treatment steps and the dating. The year and the title stay hidden in the post title, the feed card, the archive drawer and the share text until you have filed the print.
 
 Order has real consequences in the pixel pipeline, not a scripted rule. For example:
 
