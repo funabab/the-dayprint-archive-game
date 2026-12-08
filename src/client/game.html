@@ -14,14 +14,19 @@
     <div id="app" class="loading">
       <div id="stage" aria-label="Restoration bench" role="application"></div>
 
+      <div class="sr-only">
+        <h1 id="ed-title"></h1>
+        <span id="ed-date"></span>
+        <span id="ed-origin"></span>
+      </div>
+
       <header id="topbar">
-        <div class="brand">
-          <div class="brand-text">
-            <span class="brand-name">The Dayprint Archive</span>
-            <span class="brand-meta"><span id="ed-date"></span> · <span id="ed-origin"></span></span>
-          </div>
+        <div class="top-left">
+          <button id="btn-list" class="icon-btn" aria-label="Work order" aria-expanded="false"></button>
+          <button id="btn-flip" class="icon-btn" aria-label="Flip the print"></button>
+          <button id="btn-fit" class="icon-btn" aria-label="Fit print" hidden></button>
         </div>
-        <h1 id="ed-title" class="sr-only"></h1>
+        <div id="hint" aria-live="polite"></div>
         <div class="top-actions">
           <button id="btn-help" class="icon-btn" aria-label="How to play"></button>
           <button id="btn-sound" class="icon-btn" aria-label="Sound"></button>
@@ -29,26 +34,16 @@
         </div>
       </header>
 
-      <div id="hint" aria-live="polite"></div>
+      <div id="checklist"></div>
+      <div id="tooltip" hidden></div>
 
-      <div class="view-controls">
-        <button id="btn-flip" class="icon-btn" aria-label="Flip the print"></button>
-        <button id="btn-zoom" class="icon-btn" aria-label="Zoom in"></button>
-        <button id="btn-fit" class="icon-btn" aria-label="Fit print"></button>
-      </div>
-
-      <aside id="side">
-        <button id="btn-list" class="list-toggle" aria-label="Work order"></button>
-        <div id="checklist"></div>
+      <div id="dock">
         <div class="panel-wrap"><div id="panel"></div></div>
-        <div class="tray-row">
-          <nav id="tray" aria-label="Tools"></nav>
-          <button id="proof" class="proof-key" disabled>
-            <span class="proof-main">Proof</span>
-            <span class="proof-sub">pick a treatment</span>
-          </button>
-        </div>
-      </aside>
+        <button id="proof" class="proof-key" hidden>
+          <span class="proof-main">Proof</span>
+          <span class="proof-sub"></span>
+        </button>
+      </div>
 
       <div id="lens" hidden><canvas width="168" height="168"></canvas></div>
       <div id="flashes" aria-live="polite"></div>

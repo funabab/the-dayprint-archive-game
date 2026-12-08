@@ -16,17 +16,17 @@ import type * as THREE from 'three';
 type Mode = 'daily' | 'practice' | 'lab';
 type ToolKey = 'hand' | 'loupe' | 'tweezers' | 'bulb' | 'brush' | 'pen' | 'levels' | 'balance' | 'tint';
 
-type ToolInfo = { label: string; step: StepKind | null; model?: ModelName; svg?: string; held: HeldTool; tip: string };
+type ToolInfo = { label: string; step: StepKind | null; model: ModelName; held: HeldTool; tip: string };
 
 const TOOLS: Record<ToolKey, ToolInfo> = {
-  hand: { label: 'Inspect', step: null, svg: ICONS.hand, held: null, tip: 'Drag to tilt the print under the lamp. Flip it to read the slip.' },
+  hand: { label: 'Inspect', step: null, model: 'glove', held: null, tip: 'Drag to tilt the print under the lamp. Flip it to read the slip.' },
   loupe: { label: 'Loupe', step: null, model: 'loupe', held: 'loupe', tip: 'Drag over the print to magnify it.' },
   tweezers: { label: 'Tweezers', step: 'tear', model: 'tweezers', held: 'tweezers', tip: 'Drag the loose piece. Tap a feature to pin it, then swing.' },
   bulb: { label: 'Air bulb', step: 'dust', model: 'air_bulb', held: 'bulb', tip: 'Squeeze near loose dust. Hold and drag to keep puffing.' },
   brush: { label: 'Soft brush', step: 'dust', model: 'soft_brush', held: 'brush', tip: 'Sweeps fast, but bristles can scuff a print.' },
   pen: { label: 'Retouch pen', step: 'heal', model: 'retouch_pen', held: 'pen', tip: 'Pick a clean source, then paint over the damage.' },
-  levels: { label: 'Levels', step: 'tone', svg: ICONS.levels, held: null, tip: 'Set the black, mid and white points.' },
-  balance: { label: 'Balance', step: 'cast', svg: ICONS.balance, held: null, tip: 'Pull the colour back to neutral.' },
+  levels: { label: 'Levels', step: 'tone', model: 'step_wedge', held: null, tip: 'Set the black, mid and white points.' },
+  balance: { label: 'Balance', step: 'cast', model: 'gels', held: null, tip: 'Pull the colour back to neutral.' },
   tint: { label: 'Tint brush', step: 'colorize', model: 'tint_brush', held: 'tint', tip: 'Tint one documented object at a time.' },
 };
 
@@ -62,17 +62,16 @@ class Game {
     checklist: $('#checklist'),
     hint: $('#hint'),
     panel: $('#panel'),
-    tray: $('#tray'),
+    tip: $('#tooltip'),
+    dock: $('#dock'),
     proof: $<HTMLButtonElement>('#proof'),
     lens: $('#lens'),
     lensCanvas: $<HTMLCanvasElement>('#lens canvas'),
     overlay: $('#overlay'),
-    side: $('#side'),
     sound: $<HTMLButtonElement>('#btn-sound'),
   };
   private init!: InitResponse;
   private models!: Record<ModelName, THREE.Object3D>;
-  private icons = new Map<ModelName, string>();
   private ed!: Edition;
   private mode: Mode = 'daily';
   private wb!: Workbench;
@@ -114,10 +113,9 @@ class Game {
     };
     $('#btn-archive').onclick = () => (sound.unlock(), sound.play('tap'), this.openArchive());
     $('#btn-help').onclick = () => (sound.unlock(), sound.play('tap'), this.showIntro(true));
-    $('#btn-zoom').onclick = () => this.bench?.setZoom((this.bench.getZoom() ?? 1) * 1.6);
     $('#btn-fit').onclick = () => this.bench?.setZoom(1);
     $('#btn-flip').onclick = () => this.flip();
-    $('#btn-list').onclick = () => this.ui.side.classList.toggle('list-open');
+    $('#btn-list').onclick = () => (sound.play('paper'), this.toggleList());
     this.ui.proof.onclick = () => this.proof();
     window.addEventListener('pointerdown', () => sound.unlock(), { capture: true });
     window.addEventListener('keydown', (e) => this.onKey(e));
@@ -157,7 +155,10 @@ class Game {
     const img = await loadImage(ed.image.src);
     this.wb = new Workbench(ed, img);
     this.bench = new Bench(this.stage, this.wb, this.models);
-    this.bench.onFrame = () => this.positionLens();
+    this.bench.onFrame = () => {
+      this.positionLens();
+      $('#btn-fit').hidden = (this.bench?.getZoom() ?? 1) < 1.02;
+    };
     this.wb.on((e) => {
       if (e.type === 'warning') {
         sound.play('warn');
@@ -167,10 +168,6 @@ class Game {
     });
     this.wb.refresh();
     this.bindPointers(this.bench.canvas);
-    if (!this.icons.size) {
-      for (const k of ['tweezers', 'air_bulb', 'soft_brush', 'retouch_pen', 'tint_brush', 'loupe'] as ModelName[])
-        this.icons.set(k, this.bench.iconFor(k));
-    }
     this.ui.title.textContent = ed.title;
     this.ui.date.textContent = mode === 'lab' ? 'Tool lab' : formatEventDate(ed.eventDate);
     this.ui.origin.textContent = mode === 'daily' ? ed.origin : mode === 'practice' ? 'Practice copy' : 'Practice sheet';
@@ -192,51 +189,40 @@ class Game {
     if (!this.bench) return;
     const W = this.root.clientWidth;
     const H = this.root.clientHeight;
-    const side = W >= 720 || (W > H && H < 520);
-    this.root.classList.toggle('wide', side);
-    const top = ($('#topbar').getBoundingClientRect().height || 52) + 8;
-    if (side) {
-      const sw = this.ui.side.getBoundingClientRect().width;
-      const hintH = this.ui.hint.getBoundingClientRect().height;
-      this.bench.setLayout(16, top + hintH + 4, W - sw - 32, H - top - hintH - 20);
-    } else {
-      const sideH = this.ui.side.getBoundingClientRect().height;
-      this.root.style.setProperty('--side-h', `${sideH}px`);
-      const hintH = this.ui.hint.getBoundingClientRect().height;
-      this.bench.setLayout(8, top + hintH, W - 16, Math.max(120, H - top - hintH - sideH - 8));
-    }
+    this.root.classList.toggle('wide', W >= 620);
+    const top = $('#topbar').getBoundingClientRect().height || 56;
+    const dock = this.ui.dock.getBoundingClientRect().height;
+    this.root.style.setProperty('--top-h', `${top}px`);
+    // the print and the tool roll share the stage between the hint and the dock
+    this.bench.setLayout(8, top - 8, W - 16, Math.max(140, H - top - dock - 6));
     if (this.tourAt >= 0 && this.ui.overlay.querySelector('.tour')) this.tour(this.tourAt);
+  }
+
+  private toggleList(open = !this.root.classList.contains('list-open')) {
+    this.root.classList.toggle('list-open', open);
+    $('#btn-list').setAttribute('aria-expanded', String(open));
+    $('#btn-list').classList.toggle('on', open);
   }
 
   /* ================================================================ tray / checklist */
 
-  private renderTray() {
+  /** Tools proofed already: they stay on the roll but cannot be picked up. */
+  private doneTools(): ToolKey[] {
+    return this.rackKeys().filter((k) => {
+      const step = TOOLS[k].step;
+      return step ? this.results.has(step) : false;
+    });
+  }
+
+  private rackKeys(): ToolKey[] {
     const keys: ToolKey[] = ['hand', 'loupe'];
     for (const s of this.ed.steps) for (const t of STEP_TOOLS[s.kind]) if (!keys.includes(t)) keys.push(t);
-    this.ui.tray.replaceChildren(
-      ...keys.map((k) => {
-        const info = TOOLS[k];
-        const icon = info.model && this.icons.get(info.model);
-        const done = info.step ? this.results.has(info.step) : false;
-        return h(
-          'button',
-          {
-            class: `tool ${this.tool === k ? 'on' : ''} ${done ? 'done' : ''}`,
-            'data-tool': k,
-            disabled: done,
-            'aria-pressed': this.tool === k,
-            title: info.tip,
-            onclick: () => {
-              sound.play('pick');
-              this.selectTool(k);
-            },
-          },
-          icon ? h('img', { src: icon, alt: '' }) : h('span', { class: 'svg', html: info.svg ?? '' }),
-          h('span', { class: 'tool-label' }, info.label),
-          done ? h('span', { class: 'badge', html: '✓' }) : null,
-        );
-      }),
-    );
+    return keys;
+  }
+
+  /** Lays this print's tools out on the roll below the mat. */
+  private renderTray() {
+    this.bench?.setRack(this.rackKeys().map((k) => ({ key: k, model: TOOLS[k].model, label: TOOLS[k].label })), this.tool, this.doneTools());
     this.renderChecklist();
   }
 
@@ -253,7 +239,7 @@ class Game {
             class: `cl-item ${active === s.kind ? 'on' : ''} ${v ? 'done' : ''}`,
             onclick: () => {
               sound.play('tap');
-              this.ui.side.classList.remove('list-open');
+              this.toggleList(false);
               if (!v) this.selectTool(STEP_TOOLS[s.kind][0]!);
             },
           },
@@ -265,6 +251,7 @@ class Game {
     ));
     const done = this.results.size;
     $('#btn-list').dataset.count = `${done}/${this.ed.steps.length}`;
+    $('#btn-list').classList.toggle('all', done === this.ed.steps.length);
   }
 
   private selectTool(k: ToolKey) {
@@ -279,10 +266,8 @@ class Game {
     this.bench?.showCursor(null);
     this.bench?.showRegions(k === 'tint' ? this.tintRegion : null);
     this.bench?.showSource(k === 'pen' ? this.sourceWorld() : null);
-    this.ui.tray.querySelectorAll<HTMLButtonElement>('.tool').forEach((b) => {
-      b.classList.toggle('on', b.dataset.tool === k);
-      b.setAttribute('aria-pressed', String(b.dataset.tool === k));
-    });
+    this.bench?.setRackState(k, this.doneTools());
+    this.ui.tip.hidden = true;
     const step = TOOLS[k].step ? this.ed.steps.find((s) => s.kind === TOOLS[k].step) : null;
     this.ui.hint.replaceChildren(h('span', { class: 'hint-tool' }, TOOLS[k].label), h('span', {}, step?.hint ?? TOOLS[k].tip));
     this.renderPanel();
@@ -295,11 +280,9 @@ class Game {
     const step = TOOLS[this.tool].step;
     const b = this.ui.proof;
     const spec = step ? this.ed.steps.find((s) => s.kind === step) : null;
-    if (!step || !spec) {
-      b.disabled = true;
-      b.querySelector('.proof-sub')!.textContent = 'pick a treatment';
-      return;
-    }
+    // the stamp is only on the bench while there is something to proof
+    b.hidden = !step || !spec;
+    if (!step || !spec) return;
     const done = this.results.has(step);
     b.disabled = done || !this.wb.touched.has(step);
     b.querySelector('.proof-sub')!.textContent = done ? 'proofed' : spec.label.toLowerCase();
@@ -507,8 +490,9 @@ class Game {
         x.fillRect(i * 3.75, 46 - bh, 3.2, bh);
       });
     };
-    this.ui.panel.replaceChildren(
+    this.ui.panel.replaceChildren(h('div', { class: 'lv-cols' },
       win.el,
+      h('div', { class: 'lv-ctl' },
       h('div', { class: 'hist-wrap' }, hist),
       h('div', { class: 'sliders' },
         this.slider('Shadows', 0, 0.5, t.black, (v) => ((t.black = Math.min(v, t.white - 0.05)), set()), 0.01),
@@ -519,7 +503,8 @@ class Game {
         h('button', { class: 'chip on', 'aria-pressed': 'true', onclick: (e: Event) => { clip = !clip; (e.currentTarget as HTMLElement).classList.toggle('on', clip); win.draw(); } }, 'Show clipping'),
         resetBtn,
       ),
-    );
+      ),
+    ));
     this.panelRefresh = () => {
       win.draw();
       drawHist();
@@ -685,6 +670,7 @@ class Game {
         this.bench?.aimTool(null, false);
         this.bench?.showCursor(null);
       }
+      this.hoverRoll(null);
     });
     canvas.addEventListener('wheel', (e) => {
       e.preventDefault();
@@ -711,6 +697,12 @@ class Game {
     }
     if (this.pointers.size > 2) return;
     const hit = this.bench.pick(e.clientX, e.clientY);
+    const onRoll = hit ? null : this.bench.rackAt(e.clientX, e.clientY);
+    if (onRoll) {
+      this.pointers.delete(e.pointerId);
+      this.takeTool(onRoll as ToolKey);
+      return;
+    }
     const wb = this.wb;
     switch (this.tool) {
       case 'hand':
@@ -810,6 +802,7 @@ class Game {
     if (!pressed) {
       // hover preview (mouse)
       this.lastHover = hit;
+      this.hoverRoll(hit || e.pointerType !== 'mouse' ? null : (this.bench.rackAt(e.clientX, e.clientY) as ToolKey | null));
       const held = TOOLS[this.tool].held;
       if (held && hit) {
         this.bench.aimTool(hit.world, false);
@@ -1116,6 +1109,42 @@ class Game {
 
   /* ================================================================ flip / keys */
 
+  /** Pick a tool up off the roll; picking up the one in hand puts it back. */
+  private takeTool(k: ToolKey) {
+    const step = TOOLS[k].step;
+    if (step && this.results.has(step)) {
+      sound.play('tick');
+      this.flash('That step is proofed. Its tool stays on the roll.');
+      return;
+    }
+    sound.play('pick');
+    this.selectTool(k === this.tool ? 'hand' : k);
+  }
+
+  private hoverRoll(k: ToolKey | null) {
+    if (!this.bench) return;
+    this.bench.hoverRack(k);
+    this.bench.canvas.style.cursor = k ? 'pointer' : '';
+    const at = k ? this.bench.rackAnchor(k) : null;
+    const tip = this.ui.tip;
+    if (!k || !at) {
+      tip.hidden = true;
+      return;
+    }
+    if (tip.dataset.tool !== k || tip.hidden) {
+      tip.dataset.tool = k;
+      tip.replaceChildren(h('strong', {}, TOOLS[k].label), k === this.tool && k !== 'hand' ? 'In hand. Click to put it down.' : TOOLS[k].tip);
+      tip.hidden = false;
+    }
+    tip.dataset.side = at.side;
+    const half = tip.offsetWidth / 2;
+    const W = this.root.clientWidth;
+    // keep the card on screen
+    const x = at.side === 'top' ? Math.min(W - half - 6, Math.max(half + 6, at.x)) : at.side === 'left' ? Math.max(tip.offsetWidth + 6, at.x) : Math.min(W - tip.offsetWidth - 6, at.x);
+    tip.style.left = `${x}px`;
+    tip.style.top = `${at.y}px`;
+  }
+
   private flip() {
     if (!this.bench) return;
     sound.play('flip');
@@ -1343,24 +1372,23 @@ class Game {
 
   /** Coach marks: one part of the bench is lit at a time, the rest is dimmed. */
   private tour(i: number) {
-    const wide = this.root.classList.contains('wide');
-    const frame = this.bench?.frame();
+    const rect = (r: { x: number; y: number; w: number; h: number } | undefined) => (r ? new DOMRect(r.x, r.y, r.w, r.h) : null);
     const stops: { at: string | DOMRect | null; title: string; text: string }[] = [
       {
-        at: frame ? new DOMRect(frame.x, frame.y, frame.w, frame.h) : null,
+        at: rect(this.bench?.frame()),
         title: 'The print',
-        text: 'Today’s damaged photograph. With Inspect in hand, drag to tilt it under the light. Scroll or pinch to zoom.',
+        text: 'Today’s damaged photograph. With the glove on, drag to tilt it under the light. Scroll or pinch to zoom.',
       },
       {
-        at: wide ? '#checklist' : '#btn-list',
-        title: 'Work order',
-        text: 'The faults on this print. Tap a line to pick up its tool. The order you work in matters.',
+        at: rect(this.bench?.rackRect()),
+        title: 'Tools',
+        text: 'Your tools lie on the roll. Tap one to pick it up, tap it again to put it down. The glove and the loupe only look.',
       },
-      { at: '#tray', title: 'Tools', text: 'Every fault has its own tool. Inspect and the Loupe only look: they never change the print.' },
-      { at: '#hint', title: 'Hint', text: 'What the tool in your hand does, and what to look for.' },
+      { at: '#hint', title: 'In hand', text: 'What the tool you are holding does, and what to look for.' },
+      { at: '#btn-list', title: 'Work order', text: 'Opens the list of faults on this print. The order you work in matters.' },
       { at: '.panel-wrap', title: 'Tool notes', text: 'Settings and progress for the tool in your hand.' },
-      { at: '.view-controls', title: 'Handling', text: 'Flip the print to read the slip on its back, zoom in, or fit it to the bench again.' },
       { at: '#proof', title: 'Proof', text: 'When a step looks right, stamp it. Each proof is graded out of three stars and is final.' },
+      { at: '#btn-flip', title: 'Flip', text: 'Turns the print over to read the slip on its back.' },
       { at: '.top-actions', title: 'Help, sound, archive', text: 'Replay this tour, mute the bench, or open past prints and the Tool lab.' },
     ];
     const rects = stops.flatMap((s) => {
@@ -1417,38 +1445,73 @@ class Game {
     card.style.top = `${pos[1]}px`;
   }
 
+  /** The archive is an open filing drawer: scroll the folders, pull one up, take its print to the bench. */
   private openArchive() {
     const best = practice.history();
-    const card = (ed: Edition, mode: Mode) =>
-      h('button', {
-        class: 'drawer-card',
-        onclick: () => {
-          sound.play('paper');
-          this.ui.overlay.replaceChildren();
-          const isToday = ed.id === this.init.editionId && mode !== 'lab';
-          void this.start(ed, isToday && !this.init.result ? 'daily' : mode).then(() => this.showAccession());
-        },
-      },
-        h('img', { src: ed.image.src, alt: '', loading: 'lazy' }),
-        h('span', { class: 'dc-body' },
-          h('span', { class: 'dc-date' }, mode === 'lab' ? ed.steps.map((s) => s.label).join(' · ') : formatEventDate(ed.eventDate)),
-          h('strong', {}, ed.title),
-          best[ed.id] !== undefined ? h('span', { class: 'dc-best' }, starRow(best[ed.id]!, 3, 'stars small'), `best ${best[ed.id]!.toFixed(1)}`) : h('span', { class: 'dc-best muted' }, ed.id === this.init.editionId && mode !== 'lab' ? (this.init.result ? `Filed · ${gradeLabel(this.init.result.grade)}` : 'Today’s print') : 'Not yet practised'),
+    const close = () => {
+      sound.play('tap');
+      this.ui.overlay.replaceChildren();
+      if (this.finished && this.mode === 'daily' && this.init.result) this.showPreviousResult(this.init.result);
+    };
+    const folder = (ed: Edition, mode: Mode, i: number) => {
+      const today = ed.id === this.init.editionId && mode !== 'lab';
+      const score = best[ed.id];
+      const note = today
+        ? this.init.result ? `Filed · ${gradeLabel(this.init.result.grade)}` : 'Today’s print'
+        : score !== undefined ? `best ${score.toFixed(1)}` : 'not yet tried';
+      const el = h('article', { class: `folder t${i % 3} ${today ? 'today' : ''}` },
+        h('span', { class: 'folder-tab' }, mode === 'lab' ? `Lab ${i + 1}` : formatEventDate(ed.eventDate)),
+        h('div', { class: 'folder-body' },
+          h('button', {
+            class: 'folder-strip',
+            'aria-expanded': 'false',
+            onclick: (e: Event) => {
+              sound.play('paper');
+              const open = !el.classList.contains('open');
+              well.querySelectorAll('.folder.open').forEach((f) => f.classList.remove('open'));
+              el.classList.toggle('open', open);
+              (e.currentTarget as HTMLElement).setAttribute('aria-expanded', String(open));
+              if (open) well.scrollTo({ top: Math.max(0, el.offsetTop - 40), behavior: 'smooth' });
+            },
+          },
+            h('strong', {}, ed.title),
+            score !== undefined ? starRow(score, 3, 'stars small') : null,
+            h('span', { class: 'folder-note' }, note),
+          ),
+          h('div', { class: 'folder-inside' },
+            h('div', { class: 'folder-photo' }, h('img', { src: ed.image.src, alt: '', loading: 'lazy' })),
+            h('div', { class: 'folder-info' },
+              h('span', { class: 'typed' }, mode === 'lab' ? 'Practice sheet' : ed.origin),
+              h('span', {}, ed.steps.map((s) => s.label).join(' · ')),
+              h('button', {
+                class: 'btn primary',
+                onclick: () => {
+                  sound.play('paper');
+                  this.ui.overlay.replaceChildren();
+                  void this.start(ed, today && !this.init.result ? 'daily' : mode).then(() => this.showAccession());
+                },
+              }, today && !this.init.result ? 'Take to the bench' : 'Take a practice copy'),
+            ),
+          ),
         ),
       );
-    const sheet = h('section', { class: 'drawer', role: 'dialog', 'aria-label': 'Archive drawer' },
-      h('header', { class: 'drawer-head' },
-        h('h2', {}, 'Archive drawer'),
-        h('button', { class: 'icon-btn', 'aria-label': 'Close', html: ICONS.close, onclick: () => (sound.play('tap'), this.ui.overlay.replaceChildren(), this.finished && this.mode === 'daily' && this.init.result && this.showPreviousResult(this.init.result)) }),
-      ),
-      h('p', { class: 'muted' }, 'Practice copies never change your daily result.'),
-      h('h3', {}, 'Editions'),
-      h('div', { class: 'drawer-grid' }, EDITIONS.map((e) => card(e, 'practice'))),
-      h('h3', {}, 'Tool lab'),
-      h('p', { class: 'muted' }, 'One tool, one defect. Try each technique on its own.'),
-      h('div', { class: 'drawer-grid' }, LAB.map((e) => card(e, 'lab'))),
+      return el;
+    };
+    const well = h('div', { class: 'cab-well' },
+      h('div', { class: 'guide' }, h('span', {}, 'Prints')),
+      ...EDITIONS.map((e, i) => folder(e, 'practice', i)),
+      h('div', { class: 'guide' }, h('span', {}, 'Tool lab')),
+      ...LAB.map((e, i) => folder(e, 'lab', i)),
     );
-    this.ui.overlay.replaceChildren(h('div', { class: 'sheet' }, sheet));
+    const cabinet = h('section', { class: 'cabinet', role: 'dialog', 'aria-label': 'Archive drawer' },
+      h('header', { class: 'cab-head' },
+        h('div', { class: 'cab-card' }, h('strong', {}, 'The Dayprint Archive'), h('span', {}, 'Practice copies never change your daily result.')),
+        h('button', { class: 'icon-btn', 'aria-label': 'Close the drawer', html: ICONS.close, onclick: close }),
+      ),
+      well,
+      h('div', { class: 'cab-front' }, h('span', {}, `${EDITIONS.length + LAB.length} folders`)),
+    );
+    this.ui.overlay.replaceChildren(h('div', { class: 'cab-sheet' }, cabinet));
   }
 }
 
