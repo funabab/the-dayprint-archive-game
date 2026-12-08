@@ -1,6 +1,6 @@
-import type { Edition, StepKind, Vec2 } from '../../shared/types';
+import type { BenchOp, Edition, StepKind, Vec2 } from '../../shared/types';
 import { drawFleck, prepare, type Prepared, type Speck } from './damage';
-import { clamp, cloneImage, ctx2d, hexToRgb, luma, makeCanvas, pointInPolygon, polygonMask } from './raster';
+import { clamp, cloneImage, ctx2d, hexToRgb, luma, makeCanvas, pointInPolygon, polygonMask, rng } from './raster';
 
 export type Pose = { a: number; tx: number; ty: number };
 export type Rect = { x: number; y: number; w: number; h: number };
@@ -99,6 +99,11 @@ export class Workbench {
   private healLast: Vec2 | null = null;
   private healCloned = new Set<number>();
   source: Vec2 | null = null;
+  /** Every action taken on this print, in order: enough to rebuild it after the game is reopened. */
+  private log: BenchOp[] = [];
+  private loggedPose: Pose | null = null;
+  /** Seeded, so a replayed brush stroke leaves the same scuffs. */
+  private rand = rng(0x5c0ff5);
 
   constructor(ed: Edition, img: HTMLImageElement) {
     this.ed = ed;
@@ -177,6 +182,51 @@ export class Workbench {
   /** Emulsion as it was when the player first touched a step. */
   snapshot(kind: StepKind): ImageData | null {
     return this.stepSnapshots.get(kind) ?? null;
+  }
+
+  /** Notes an action. The loose piece is moved from several places, so its pose is noted here whenever it has changed. */
+  private record(op: BenchOp | null) {
+    const was = this.loggedPose ?? this.startPose;
+    const p = this.pose;
+    if (p && was && (p.a !== was.a || p.tx !== was.tx || p.ty !== was.ty)) {
+      if (this.log[this.log.length - 1]?.o === 'pose') this.log.pop();
+      this.log.push({ o: 'pose', a: p.a, tx: p.tx, ty: p.ty });
+      this.loggedPose = { ...p };
+    }
+    if (!op) return;
+    // a slider dragged across its track is one setting, not hundreds
+    const last = this.log[this.log.length - 1];
+    if (last && last.o === op.o && (op.o === 'tone' || op.o === 'cast' || op.o === 'strength')) this.log.pop();
+    this.log.push(op);
+  }
+
+  /** The actions so far. */
+  ops(): BenchOp[] {
+    this.record(null);
+    return [...this.log];
+  }
+
+  /** Plays recorded actions back onto a fresh print. */
+  replay(ops: BenchOp[]) {
+    for (const op of ops) {
+      if (op.o === 'pose') {
+        if (!this.pose) continue;
+        this.touch('tear');
+        this.pose = { a: op.a, tx: op.tx, ty: op.ty };
+        this.emit({ type: 'pose' });
+      } else if (op.o === 'puff') this.puff(op.at, op.r);
+      else if (op.o === 'sweep') this.sweep(op.at, op.local, op.r, op.dir);
+      else if (op.o === 'source') this.setSource(op.at);
+      else if (op.o === 'heal0') this.beginHeal(op.at);
+      else if (op.o === 'heal') this.healDab(op.at, op.r);
+      else if (op.o === 'heal1') this.endHeal();
+      else if (op.o === 'tint') this.tintDab(op.at, op.r, op.region, op.erase);
+      else if (op.o === 'strength') this.setTintStrength(op.v);
+      else if (op.o === 'tone') this.setTone({ black: op.black, white: op.white, gamma: op.gamma });
+      else if (op.o === 'cast') this.setCast({ temp: op.temp, tint: op.tint });
+      else if (op.o === 'commit') this.commit(op.kind);
+      else this.resetStep(op.kind);
+    }
   }
 
   touch(kind: StepKind) {
@@ -291,6 +341,7 @@ export class Workbench {
 
   /** Air bulb puff at a print-space point. Returns the specks it lifts. */
   puff(at: Vec2, radius: number): Speck[] {
+    this.record({ o: 'puff', at, r: radius });
     this.touch('dust');
     const lifted: Speck[] = [];
     for (const s of this.dust) {
@@ -308,6 +359,7 @@ export class Workbench {
 
   /** Soft brush sweep: clears dust quickly but scuffs the emulsion. */
   sweep(at: Vec2, local: Vec2, radius: number, dir: Vec2): Speck[] {
+    this.record({ o: 'sweep', at, local, r: radius, dir });
     this.touch('dust');
     this.brushUsed = true;
     const swept: Speck[] = [];
@@ -321,12 +373,12 @@ export class Workbench {
     }
     // hairline scuffs along the stroke
     const len = Math.hypot(dir[0], dir[1]);
-    if (len > 2 && Math.random() < 0.55) {
+    if (len > 2 && this.rand() < 0.55) {
       const nx = dir[0] / len;
       const ny = dir[1] / len;
-      const lx = local[0] + (Math.random() - 0.5) * radius;
-      const ly = local[1] + (Math.random() - 0.5) * radius;
-      const L = 14 + Math.random() * 26;
+      const lx = local[0] + (this.rand() - 0.5) * radius;
+      const ly = local[1] + (this.rand() - 0.5) * radius;
+      const L = 14 + this.rand() * 26;
       this.drawLine(lx, ly, lx + nx * L, ly + ny * L, 0.33);
       this.scuffs++;
     }
@@ -405,12 +457,14 @@ export class Workbench {
   /* ------------------------------------------------------------------ heal */
 
   setSource(local: Vec2) {
+    this.record({ o: 'source', at: local });
     this.source = local;
     this.healOffset = null;
   }
 
   beginHeal(local: Vec2) {
     if (!this.source) return false;
+    this.record({ o: 'heal0', at: local });
     this.touch('heal');
     this.healSnap = cloneImage(this.work);
     // the source keeps its distance from the pen across strokes, until a new source is picked
@@ -423,6 +477,7 @@ export class Workbench {
   /** Clone-and-blend a soft dab from the sampled offset. Dust lying on the source is copied in. */
   healDab(local: Vec2, radius: number) {
     if (!this.healSnap || !this.healOffset) return;
+    this.record({ o: 'heal', at: local, r: radius });
     const [ox, oy] = this.healOffset;
     this.healLast = local;
     const { w, h } = this;
@@ -485,6 +540,7 @@ export class Workbench {
   }
 
   endHeal() {
+    this.record({ o: 'heal1' });
     this.healSnap = null;
     // leave the source where the stroke carried it
     if (this.healLast && this.healOffset) this.source = [this.healLast[0] + this.healOffset[0], this.healLast[1] + this.healOffset[1]];
@@ -500,6 +556,7 @@ export class Workbench {
   /* ------------------------------------------------------------------ tint */
 
   tintDab(local: Vec2, radius: number, region: number, erase: boolean) {
+    this.record({ o: 'tint', at: local, r: radius, region, erase });
     this.touch('colorize');
     const { w, h } = this;
     const r = Math.max(2, radius);
@@ -534,6 +591,7 @@ export class Workbench {
   }
 
   setTintStrength(v: number) {
+    this.record({ o: 'strength', v });
     this.tintStrength = v;
     this.refresh();
   }
@@ -541,12 +599,14 @@ export class Workbench {
   /* ------------------------------------------------------------------ global adjustments */
 
   setTone(p: ToneParams) {
+    this.record({ o: 'tone', black: p.black, white: p.white, gamma: p.gamma });
     this.touch('tone');
     this.tone = p;
     this.refresh();
   }
 
   setCast(p: CastParams) {
+    this.record({ o: 'cast', temp: p.temp, tint: p.tint });
     this.touch('cast');
     this.cast = p;
     this.refresh();
@@ -554,6 +614,7 @@ export class Workbench {
 
   /** Bakes a step into the emulsion; returns nothing, scoring happens elsewhere. */
   commit(kind: StepKind) {
+    this.record({ o: 'commit', kind });
     const d = this.work.data;
     if (kind === 'tone') {
       const lut = toneLut(this.tone);
@@ -600,9 +661,11 @@ export class Workbench {
     else if (kind === 'cast') this.setCast({ ...IDENTITY_CAST });
     else if (kind === 'tear') this.resetPose();
     else if (kind === 'colorize') {
+      this.record({ o: 'reset', kind });
       this.tintAlpha.fill(0);
       this.refresh();
     } else if (kind === 'heal') {
+      this.record({ o: 'reset', kind });
       const snap = this.stepSnapshots.get('heal');
       if (snap) {
         this.work = cloneImage(snap);

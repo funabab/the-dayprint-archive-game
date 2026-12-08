@@ -106,6 +106,7 @@ const boot = async () => {
   $('head').textContent = record ? record.title : poster.head;
   const go = $('go') as HTMLButtonElement;
   if (filed) go.textContent = 'Result';
+  else if (init.draft) go.textContent = 'Resume';
   const streak = $('streak');
   if (filed) {
     streak.hidden = false;

@@ -1,7 +1,7 @@
 import * as devvit from '@devvit/web/client';
 import type { CommentResponse, InitResponse, Prefs, PrefsRequest, PrintResponse, ResultResponse, RevealResponse } from '../shared/api';
 import { dateLine, editionFileUrl, editionForDay, hydrate, utcDay } from '../shared/editions';
-import type { Edition, EditionFile, EditionStats, PlayResult, Sealed, StepResult, Streak } from '../shared/types';
+import type { Draft, Edition, EditionFile, EditionStats, PlayResult, Sealed, StepResult, Streak } from '../shared/types';
 
 /**
  * Thin wrapper over Devvit client effects and the server API.
@@ -122,6 +122,7 @@ export const api = {
         playDay: day,
         username: null,
         result,
+        draft: result ? null : local.get<Draft | null>(`draft:${editionId}`, null),
         record: result ? (records[editionId] ?? null) : null,
         known,
         streak: local.get<Streak>('streak', { current: 0, best: 0, lastDay: null }),
@@ -162,9 +163,25 @@ export const api = {
       const streak = nextStreak(local.get<Streak>('streak', { current: 0, best: 0, lastDay: null }), playDay);
       const stats = addToStats(local.get<EditionStats>(`stats:${result.editionId}`, emptyStats()), result.grade);
       local.set(`result:${result.editionId}`, result);
+      local.set(`draft:${result.editionId}`, null);
       local.set('streak', streak);
       local.set(`stats:${result.editionId}`, stats);
       return { type: 'result', accepted: true, result, record, streak, stats };
+    }
+  },
+
+  /** Keeps a half-finished daily print. Losing a save only costs the player their place, so failures are silent. */
+  async saveDraft(draft: Draft): Promise<void> {
+    try {
+      if (!onReddit()) throw new Error('local');
+      await fetch('/api/draft', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ draft }) });
+    } catch {
+      if (onReddit()) return;
+      try {
+        local.set(`draft:${draft.editionId}`, draft);
+      } catch {
+        /* no room: the print simply starts over next time */
+      }
     }
   },
 

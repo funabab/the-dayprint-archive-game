@@ -1,7 +1,7 @@
 import type { InitResponse } from '../shared/api';
 import { CATALOG, editionForDay, findEntry, formatFullDate, formatMonthDay, LAB, STEP, UNIDENTIFIED, utcDay } from '../shared/editions';
 import type { Entry } from '../shared/editions';
-import type { Edition, PlayResult, StepKind, StepResult, StepSpec, Vec2 } from '../shared/types';
+import type { Draft, Edition, PlayResult, StepKind, StepResult, StepSpec, Vec2 } from '../shared/types';
 import { sound } from './audio';
 import { loadImage } from './engine/damage';
 import { luma } from './engine/raster';
@@ -163,6 +163,7 @@ class Game {
       return;
     }
     await this.start(ed, mode);
+    if (mode === 'daily' && init.draft && this.resume(init.draft)) return;
     if (mode === 'daily' && !practice.seenIntro()) this.showIntro(false);
     else this.showAccession();
   }
@@ -1338,8 +1339,49 @@ class Game {
     this.results.set(kind, v);
     if (kind === 'tone') this.wb.tone = { ...IDENTITY_TONE };
     if (kind === 'cast') this.wb.cast = { ...IDENTITY_CAST };
+    this.checkpoint();
     this.renderTray();
     this.showStamp(v);
+  }
+
+  /** Saves the daily print at a point worth coming back to: the signed work order, then each submitted step. */
+  private checkpoint() {
+    if (this.mode !== 'daily' || !this.diagnosis) return;
+    void api.saveDraft({
+      editionId: this.ed.id,
+      order: this.order.map((s) => s.kind),
+      diagnosis: this.diagnosis,
+      blind: this.blind,
+      results: [...this.results].map(([kind, v]) => ({ ...v, kind })),
+      ops: this.wb.ops(),
+    });
+  }
+
+  /**
+   * Picks a half-finished daily print up where it was left: replays the bench, then opens the next step.
+   * Anything that does not fit this print is ignored and the print starts fresh.
+   */
+  private resume(d: Draft): boolean {
+    const specs = d.order.map((k) => this.ed.steps.find((s) => s.kind === k));
+    const order = specs.filter((s) => s !== undefined);
+    if (d.editionId !== this.ed.id || order.length !== this.ed.steps.length || new Set(d.order).size !== order.length) return false;
+    try {
+      this.wb.replay(d.ops);
+    } catch {
+      return false;
+    }
+    this.order = order;
+    this.diagnosis = d.diagnosis;
+    this.blind = d.blind;
+    this.root.classList.toggle('blind', this.blind);
+    for (const v of d.results) if (order.some((s) => s.kind === v.kind)) this.results.set(v.kind, v);
+    this.noteRead = true;
+    this.renderTray();
+    if (this.nextStep()) {
+      this.selectTool(this.defaultTool());
+      this.flash('Picked up where you left off.', 'good');
+    } else this.askYear();
+    return true;
   }
 
   private showStamp(v: Verdict) {
@@ -1446,6 +1488,7 @@ class Game {
           ].filter(Boolean).join(' ');
     this.diagnosis = { kind: 'diagnose', stars, note };
     this.order = [...picked, ...missed];
+    this.checkpoint();
     this.root.classList.toggle('blind', this.blind);
     sound.play('stamp');
     for (let i = 0; i < stars; i++) setTimeout(() => sound.play('star'), 330 + i * 250);

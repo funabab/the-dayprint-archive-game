@@ -3,6 +3,8 @@ import { context, reddit, redis } from '@devvit/web/server';
 import type {
   CommentRequest,
   CommentResponse,
+  DraftRequest,
+  DraftResponse,
   ErrorResponse,
   InitResponse,
   Prefs,
@@ -16,7 +18,7 @@ import type {
   RevealResponse,
 } from '../../shared/api';
 import { dateLine, findEntry, utcDay } from '../../shared/editions';
-import type { EditionStats, LineKind, PlayResult, StepResult, Streak } from '../../shared/types';
+import type { Draft, EditionStats, LineKind, PlayResult, StepResult, Streak } from '../../shared/types';
 import { editionFromPostData } from '../core/post';
 import { SEALED } from '../core/sealed';
 
@@ -60,6 +62,10 @@ const readPrefs = async (userId: string | undefined): Promise<Prefs> => {
 /** A filed print is kept for this long, then Redis drops it. */
 const PRINT_TTL = 60 * 86_400;
 const PRINT_MAX = 400_000;
+
+/** A half-finished print is kept for three days, and only if its action log is a reasonable size. */
+const DRAFT_TTL = 3 * 86_400;
+const DRAFT_MAX = 1_500_000;
 
 const yesterday = (day: string) => utcDay(new Date(Date.parse(`${day}T00:00:00Z`) - 86_400_000));
 
@@ -109,12 +115,13 @@ api.get('/init', async (c) => {
   const { postId, userId, postData } = context;
   const { edition, playDay } = editionFromPostData(postData);
   try {
-    const [username, result, streak, stats, prefs] = await Promise.all([
+    const [username, result, streak, stats, prefs, draft] = await Promise.all([
       reddit.getCurrentUsername(),
       userId ? readJson<PlayResult | null>(`result:${edition.id}:${userId}`, null) : Promise.resolve(null),
       userId ? readJson<Streak>(`streak:${userId}`, EMPTY_STREAK) : Promise.resolve(EMPTY_STREAK),
       readStats(edition.id),
       readPrefs(userId),
+      userId ? readJson<Draft | null>(`draft:${edition.id}:${userId}`, null) : Promise.resolve(null),
     ]);
     return c.json<InitResponse>({
       type: 'init',
@@ -123,6 +130,7 @@ api.get('/init', async (c) => {
       playDay,
       username: username ?? null,
       result,
+      draft: result ? null : draft,
       // the record is released only to a player who has already filed this print
       record: result ? (SEALED[edition.id] ?? null) : null,
       known: knownFrom(prefs.practice),
@@ -156,6 +164,7 @@ api.post('/result', async (c) => {
     return c.json<ResultResponse>({ type: 'result', accepted: false, result: prior, record: SEALED[edition.id] ?? null, streak, stats });
   }
 
+  await redis.del(`draft:${edition.id}:${userId}`);
   const prev = await readJson<Streak>(`streak:${userId}`, EMPTY_STREAK);
   // Streaks count consecutive UTC days on which a daily post was filed.
   const today = playDay <= utcDay() ? playDay : utcDay();
@@ -172,6 +181,24 @@ api.post('/result', async (c) => {
   ]);
   const stats = await readStats(edition.id);
   return c.json<ResultResponse>({ type: 'result', accepted: true, result, record: SEALED[edition.id] ?? null, streak, stats });
+});
+
+/** Keeps a daily print the player has started, so reopening the post picks it up at the same step. */
+api.post('/draft', async (c) => {
+  const { userId, postData } = context;
+  if (!userId) return c.json<ErrorResponse>({ status: 'error', message: 'Log in to keep your place.' }, 401);
+  const { edition } = editionFromPostData(postData);
+  const { draft } = await c.req.json<DraftRequest>();
+  const raw = JSON.stringify(draft ?? null);
+  // the bench checks the draft when it loads it; here only its owner, its print and its size are checked
+  if (!draft || draft.editionId !== edition.id || !Array.isArray(draft.ops) || raw.length > DRAFT_MAX) {
+    return c.json<DraftResponse>({ type: 'draft', saved: false });
+  }
+  if (await redis.get(`result:${edition.id}:${userId}`)) return c.json<DraftResponse>({ type: 'draft', saved: false });
+  const key = `draft:${edition.id}:${userId}`;
+  await redis.set(key, raw);
+  await redis.expire(key, DRAFT_TTL);
+  return c.json<DraftResponse>({ type: 'draft', saved: true });
 });
 
 /** Practice on an older print: the player's guess comes up, the record and the dating line go back. */

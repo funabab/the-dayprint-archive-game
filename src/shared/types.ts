@@ -134,3 +134,32 @@ export type PlayResult = {
 export type Streak = { current: number; best: number; lastDay: string | null };
 
 export type EditionStats = { plays: number; average: number; distribution: [number, number, number, number] };
+
+/**
+ * One recorded action on the workbench. Played back in order, the actions rebuild a half-finished print exactly.
+ * Kept short: a long retouching session is thousands of these.
+ */
+export type BenchOp =
+  | { o: 'pose'; a: number; tx: number; ty: number }
+  | { o: 'puff'; at: Vec2; r: number }
+  | { o: 'sweep'; at: Vec2; local: Vec2; r: number; dir: Vec2 }
+  | { o: 'source'; at: Vec2 }
+  | { o: 'heal0'; at: Vec2 }
+  | { o: 'heal'; at: Vec2; r: number }
+  | { o: 'heal1' }
+  | { o: 'tint'; at: Vec2; r: number; region: number; erase: boolean }
+  | { o: 'strength'; v: number }
+  | { o: 'tone'; black: number; white: number; gamma: number }
+  | { o: 'cast'; temp: number; tint: number }
+  | { o: 'commit'; kind: StepKind }
+  | { o: 'reset'; kind: StepKind };
+
+/** A daily print left half-way: the signed work order, the steps already submitted, and how the bench got there. */
+export type Draft = {
+  editionId: string;
+  order: StepKind[];
+  diagnosis: StepResult;
+  blind: boolean;
+  results: { kind: StepKind; stars: number; note: string; quality: number; detail?: string }[];
+  ops: BenchOp[];
+};

@@ -1,4 +1,4 @@
-import type { EditionStats, PlayResult, Sealed, StepResult, Streak } from './types';
+import type { Draft, EditionStats, PlayResult, Sealed, StepResult, Streak } from './types';
 
 /** What the game remembers about a player between visits. Kept in Redis: browser storage does not survive an app update. */
 export type Prefs = {
@@ -24,6 +24,8 @@ export type InitResponse = {
   playDay: string;
   username: string | null;
   result: PlayResult | null;
+  /** A print this player started and has not filed. */
+  draft: Draft | null;
   /** The print's sealed record, when this player has already filed it. */
   record: Sealed | null;
   /** Year and title of each print the player has practised, by edition id. */
@@ -32,6 +34,9 @@ export type InitResponse = {
   stats: EditionStats;
   prefs: Prefs;
 };
+
+export type DraftRequest = { draft: Draft };
+export type DraftResponse = { type: 'draft'; saved: boolean };
 
 export type ResultRequest = { result: PlayResult; playDay: string };
 
