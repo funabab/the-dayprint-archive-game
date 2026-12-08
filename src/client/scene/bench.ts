@@ -855,22 +855,25 @@ export class Bench {
   }
 
   /**
-   * How far a flat-held tool (glove, loupe) must rise to clear the paper under it.
+   * How far the held tool must rise to clear the paper under it.
    * A tilted print, or one tilted piece of a torn print, lifts an edge above the bench plane the tool is aimed on.
    */
   private rigLift() {
-    if (!this.held || !HELD_FLAT.includes(this.held)) return 0;
-    const clearance = this.held === 'glove' ? 0.12 : 0.2;
+    if (!this.held) return 0;
     const fronts = this.frags.map((f) => f.front);
+    const flat = HELD_FLAT.includes(this.held);
+    // a flat-held tool keeps its clearance over its whole footprint; any other tool keeps its tip on the paper
+    const clearance = !flat ? 0 : this.held === 'glove' ? 0.12 : 0.2;
+    const base = flat ? this.rigTarget : this.rigTarget.clone().addScaledVector(TIP_DIR, TIP[this.held] * TOOL_SCALE[this.held]);
     const r = 0.17;
+    const spots = flat ? ([[0, 0], [r, 0], [-r, 0], [0, r], [0, -r]] as const) : ([[0, 0]] as const);
     let top = -Infinity;
-    // straight down through the middle of the tool and four points round its footprint
-    for (const [dx, dz] of [[0, 0], [r, 0], [-r, 0], [0, r], [0, -r]] as const) {
-      this.dropRay.set(new THREE.Vector3(this.rigTarget.x + dx, this.rigTarget.y + 2, this.rigTarget.z + dz), DOWN);
+    for (const [dx, dz] of spots) {
+      this.dropRay.set(new THREE.Vector3(base.x + dx, base.y + 2, base.z + dz), DOWN);
       const hit = this.dropRay.intersectObjects(fronts, false)[0];
       if (hit) top = Math.max(top, hit.point.y);
     }
-    return Math.max(0, top + clearance - this.rigTarget.y);
+    return Math.max(0, top + clearance - base.y);
   }
 
   /** Moves the held tool so its tip sits over a print-space image point. */
