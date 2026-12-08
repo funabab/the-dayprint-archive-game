@@ -52,7 +52,7 @@ const FAULTS: { kind: StepKind; name: string; tell: string }[] = [
 const YEAR_MIN = 1840;
 const YEAR_MAX = 2000;
 
-const STAMP_TITLE = ['Spoiled proof', 'Rough proof', 'Good proof', 'Clean proof'];
+const STAMP_TITLE = ['Spoiled', 'Rough', 'Good', 'Clean'];
 
 type Gesture =
   | { kind: 'tilt'; x0: number; y0: number; tx: number; ty: number; t0: number }
@@ -286,7 +286,7 @@ class Game {
           })
         : [
             h('p', { class: 'cl-blank' }, 'Nothing written yet. Examine the print, then list its faults in the order you will treat them.'),
-            h('button', { class: 'btn primary', onclick: () => (sound.play('paper'), this.toggleList(false), this.openDiagnosis()) }, 'Write the work order'),
+            h('button', { class: 'btn primary', onclick: () => (sound.play('paper'), this.toggleList(false), this.openDiagnosis()) }, 'Start'),
           ]),
     ));
     $('#btn-list').dataset.count = total ? `${this.results.size}/${total}` : '?';
@@ -329,18 +329,19 @@ class Game {
     if (!this.order.length) {
       b.hidden = false;
       b.disabled = false;
-      main.textContent = 'Work order';
-      sub.textContent = 'list the faults you found';
+      main.textContent = 'Start';
+      sub.textContent = '';
       return;
     }
-    main.textContent = 'Proof';
+    main.textContent = 'Submit';
+    sub.textContent = '';
     const spec = step ? this.order.find((s) => s.kind === step) : null;
     // the stamp is only on the bench while there is something to proof
     b.hidden = !step || !spec;
     if (!step || !spec) return;
     const done = this.results.has(step);
     b.disabled = done || !this.wb.touched.has(step);
-    sub.textContent = done ? 'proofed' : spec.label.toLowerCase();
+    if (done) main.textContent = 'Done';
   }
 
   /* ================================================================ panels */
@@ -745,7 +746,7 @@ class Game {
         const t = this.bench.getTilt();
         this.gesture = { kind: 'tilt', x0: e.clientX, y0: e.clientY, tx: t.x, ty: t.y, t0: performance.now() };
         // the gloved hand rests on the print while it tilts it
-        if (this.tool === 'hand' && hit) this.bench.aimTool(hit.world, true);
+        if (this.tool === 'hand') this.bench.aimTool(hit?.world ?? this.bench.pickBack(e.clientX, e.clientY), true);
         break;
       }
       case 'loupe':
@@ -839,7 +840,12 @@ class Game {
       this.lastHover = hit;
       this.hoverRoll(hit || e.pointerType !== 'mouse' ? null : (this.bench.rackAt(e.clientX, e.clientY) as ToolKey | null));
       const held = TOOLS[this.tool].held;
-      if (held && hit) {
+      // the glove also rests on the back of a turned-over print
+      const back = this.tool === 'hand' && !hit ? this.bench.pickBack(e.clientX, e.clientY) : null;
+      if (back) {
+        this.bench.aimTool(back, false);
+        this.bench.showCursor(null);
+      } else if (held && hit) {
         this.bench.aimTool(hit.world, false);
         const r = this.tool === 'pen' ? this.brush.pen : this.tool === 'tint' ? this.brush.tint : this.tool === 'bulb' ? 55 : this.tool === 'brush' ? 40 : 0;
         this.bench.showCursor(hit.world, r, this.tool === 'pen' && (this.pickingSource || !wb.source) ? '#e2533f' : '#ffffff');
@@ -856,7 +862,10 @@ class Game {
         const dx = e.clientX - g.x0;
         const dy = e.clientY - g.y0;
         this.bench.setTilt(g.tx + dy * 0.18, g.ty + dx * 0.22);
-        if (this.tool === 'hand' && hit) this.bench.aimTool(hit.world, true);
+        if (this.tool === 'hand') {
+          const at = hit?.world ?? this.bench.pickBack(e.clientX, e.clientY);
+          if (at) this.bench.aimTool(at, true);
+        }
         break;
       }
       case 'loupe':
@@ -1155,7 +1164,7 @@ class Game {
     const step = TOOLS[k].step;
     if (step && this.results.has(step)) {
       sound.play('tick');
-      this.flash('That step is proofed. Its tool stays on the roll.');
+      this.flash('That step is already submitted.');
       return;
     }
     // the signed work order is binding: one step at a time, in its order
@@ -1240,7 +1249,7 @@ class Game {
     const kind = TOOLS[this.tool].step;
     if (!kind || this.results.has(kind)) return;
     if (!this.wb.touched.has(kind)) {
-      this.flash('Make a change before you proof this step.');
+      this.flash('Make a change before you submit.');
       return;
     }
     sound.play('stamp');
@@ -1276,7 +1285,7 @@ class Game {
           else if (this.mode === 'lab') void this.finish(null);
           else this.askYear();
         },
-      }, remaining === 0 ? (this.mode === 'lab' ? 'File the print' : 'Date the print') : 'Next step'),
+      }, remaining === 0 && this.mode === 'lab' ? 'Finish' : 'Next'),
     );
     this.ui.overlay.replaceChildren(h('div', { class: 'scrim' }, card));
     (card.querySelector('button') as HTMLButtonElement).focus();
@@ -1288,7 +1297,7 @@ class Game {
   private openDiagnosis() {
     if (this.order.length) return;
     const rows = h('div', { class: 'wo-rows' });
-    const sign = h('button', { class: 'btn primary', onclick: () => this.signOrder() }, 'Sign the order');
+    const sign = h('button', { class: 'btn primary', onclick: () => this.signOrder() }, 'Confirm');
     const paint = () => {
       rows.replaceChildren(
         ...FAULTS.map((f) => {
@@ -1316,10 +1325,10 @@ class Game {
     const card = h('div', { class: 'wo-card', role: 'dialog', 'aria-label': 'Write the work order' },
       h('div', { class: 'kicker' }, 'Work order'),
       h('h2', {}, 'What is wrong with it?'),
-      h('p', { class: 'wo-lead' }, 'Tick each fault you found, in the order you will treat it. A missed fault or a false one costs a star, and the order is binding.'),
+      h('p', { class: 'wo-lead' }, 'List the faults you found on the print. Tick them in the order you will treat them: that order is binding. A missed fault or a false one costs a star.'),
       rows,
       h('div', { class: 'wo-actions' },
-        h('button', { class: 'btn ghost', onclick: () => (sound.play('tap'), this.ui.overlay.replaceChildren()) }, 'Look again'),
+        h('button', { class: 'btn ghost', onclick: () => (sound.play('tap'), this.ui.overlay.replaceChildren()) }, 'Back'),
         sign,
       ),
     );
@@ -1361,7 +1370,7 @@ class Game {
           this.renderTray();
           this.selectTool(this.defaultTool());
         },
-      }, 'Start work'),
+      }, 'Start'),
     );
     this.ui.overlay.replaceChildren(h('div', { class: 'scrim' }, card));
     card.querySelector('button')?.focus();
@@ -1371,7 +1380,7 @@ class Game {
   private askYear() {
     let year = Math.round((YEAR_MIN + YEAR_MAX) / 20) * 10;
     const big = h('div', { class: 'yr-num' }, '????');
-    const file = h('button', { class: 'btn primary', disabled: true, onclick: () => (sound.play('stamp'), this.ui.overlay.replaceChildren(), void this.finish(year)) }, 'Date it and file');
+    const file = h('button', { class: 'btn primary', disabled: true, onclick: () => (sound.play('stamp'), this.ui.overlay.replaceChildren(), void this.finish(year)) }, 'Submit');
     const range = h('input', { type: 'range', min: String(YEAR_MIN), max: String(YEAR_MAX), value: String(year), 'aria-label': 'Year' });
     const set = (y: number) => {
       year = Math.max(YEAR_MIN, Math.min(YEAR_MAX, y));
@@ -1524,7 +1533,7 @@ class Game {
       h('ol', { class: 'intro-steps' },
         h('li', {}, h('strong', {}, 'Examine. '), 'Nobody knows what this print is or what is wrong with it. Tilt it, turn it over, magnify it.'),
         h('li', {}, h('strong', {}, 'Write the work order. '), 'List the faults you found, in the order you will treat them. A careless order can undo good work.'),
-        h('li', {}, h('strong', {}, 'Treat and proof. '), 'Each fault has its own tool. Each proof is graded out of three stars and is final.'),
+        h('li', {}, h('strong', {}, 'Treat and submit. '), 'Each fault has its own tool. Each step you submit is graded out of three stars and is final.'),
         h('li', {}, h('strong', {}, 'Date it. '), 'Say which year it is from, then file it to reveal its story.'),
       ),
       h('p', { class: 'muted' }, 'Pinch or scroll to zoom. Damage on the working copy is simulated: the original is safe.'),
@@ -1536,7 +1545,7 @@ class Game {
           practice.markIntro();
           this.tour(0);
         },
-      }, 'Show me around'),
+      }, 'Tour'),
       h('button', {
         class: 'btn ghost',
         onclick: () => {
@@ -1545,7 +1554,7 @@ class Game {
           practice.markIntro();
           this.ui.overlay.replaceChildren();
         },
-      }, fromHelp ? 'Back to the bench' : 'Skip, open the sleeve'),
+      }, fromHelp ? 'Close' : 'Skip'),
     );
     this.ui.overlay.replaceChildren(h('div', { class: 'scrim' }, card));
   }
@@ -1569,7 +1578,7 @@ class Game {
       { at: '#hint', title: 'In hand', text: 'What the tool you are holding does, and what to look for.' },
       { at: '#btn-list', title: 'Work order', text: 'It starts blank. You list the faults you find, in the order you will treat them, and that order is binding.' },
       { at: '.panel-wrap', title: 'Tool controls', text: 'Settings and progress for the tool in your hand.' },
-      { at: '#proof', title: 'Work order, then proof', text: 'First this opens the work order for you to write. After that it is the proof stamp: when a step looks right, stamp it. Each proof is graded out of three stars and is final.' },
+      { at: '#proof', title: 'Start, then Submit', text: 'First this opens the work order for you to write. After that it submits the step you are on: each one is graded out of three stars and is final.' },
       { at: '#btn-flip', title: 'Flip', text: 'Turns the print over to read the slip on its back. A sideways swipe with the glove does the same.' },
       { at: '.top-actions', title: 'Help, sound, archive', text: 'Replay this tour, switch the music and sounds, or open past prints and the Tool lab.' },
     ];
@@ -1674,7 +1683,7 @@ class Game {
                   this.ui.overlay.replaceChildren();
                   void this.start(ed, today && !this.init.result ? 'daily' : mode).then(() => this.showAccession());
                 },
-              }, today && !this.init.result ? 'Take to the bench' : 'Take a practice copy'),
+              }, today && !this.init.result ? 'Play' : 'Practice'),
             ),
           ),
         ),
