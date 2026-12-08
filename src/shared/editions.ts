@@ -226,7 +226,7 @@ export const EDITIONS: Edition[] = [
     details: ARIZONA_TEAR.landmarks,
     slip: {
       medium: 'Gelatin silver print, working copy',
-      copy: 'Torn across the mast. Game-simulated damage.',
+      copy: 'Torn across the mast.',
       clue: 'A scratch runs across the tear and dust lies in the scratches. Join and clean before you retouch.',
     },
     reveal: ARIZONA_REVEAL,
@@ -259,8 +259,8 @@ export const EDITIONS: Edition[] = [
     ],
     slip: {
       medium: 'Chromogenic colour print, faded copy',
-      copy: 'Dyes have shifted warm. Game-simulated damage.',
-      clue: 'The dyes shifted first, then the whole print faded. Undo the latest damage first. Check the grey patches.',
+      copy: 'Dyes have shifted warm.',
+      clue: 'The dyes shifted and the whole print faded. Check the grey patches.',
     },
     reveal: APOLLO_REVEAL,
   },
@@ -286,8 +286,8 @@ export const EDITIONS: Edition[] = [
     ],
     slip: {
       medium: 'Glass-plate negative, yellowed modern print',
-      copy: 'Interpretive colour study. Game-simulated damage.',
-      clue: 'It faded first and yellowed after. Undo the latest damage first, and tint last or the tint will drift.',
+      copy: 'Interpretive colour study requested.',
+      clue: 'Take the yellowing off before anything else. Fixing it later undoes your tone and shifts your tint.',
     },
     reveal: WRIGHT_REVEAL,
   },
