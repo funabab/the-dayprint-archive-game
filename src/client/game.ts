@@ -718,8 +718,7 @@ class Game {
     });
     canvas.addEventListener('wheel', (e) => {
       e.preventDefault();
-      const hit = this.bench?.pick(e.clientX, e.clientY);
-      this.bench?.setZoom(this.bench.getZoom() * (e.deltaY < 0 ? 1.15 : 1 / 1.15), hit?.world ?? null);
+      this.bench?.zoomAt(this.bench.getZoom() * (e.deltaY < 0 ? 1.15 : 1 / 1.15), e.clientX, e.clientY);
     }, { passive: false });
     canvas.addEventListener('dblclick', () => this.bench?.setZoom(1));
   }
@@ -838,7 +837,8 @@ class Game {
       const d = Math.hypot(a.x - b.x, a.y - b.y);
       const mx = (a.x + b.x) / 2;
       const my = (a.y + b.y) / 2;
-      this.bench.setZoom(g.z0 * (d / g.d0));
+      // zoom toward the spot between the fingers, as the wheel does toward the cursor
+      this.bench.zoomAt(g.z0 * (d / g.d0), mx, my);
       this.bench.panBy(mx - g.mx, my - g.my);
       g.mx = mx;
       g.my = my;

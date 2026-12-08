@@ -994,7 +994,8 @@ export class Bench {
       const slotW = 0.37;
       const depth = 0.84;
       const w = n * slotW + 0.14;
-      const z0 = (this.printH + 0.7) / 2 + 0.1;
+      // close under the print: on a phone every bit of height goes to the picture
+      const z0 = this.printH / 2 + 0.24;
       boxes.push({ x0: -w / 2, x1: w / 2, z0, z1: z0 + depth });
       for (let i = 0; i < n; i++) {
         const x0 = -w / 2 + 0.07 + i * slotW;
@@ -1271,6 +1272,25 @@ export class Bench {
 
   getZoom() {
     return this.zoom;
+  }
+
+  /** Zooms while keeping the point of the print under the given screen position where it is. */
+  zoomAt(z: number, clientX: number, clientY: number) {
+    const before = this.pickPlane(clientX, clientY);
+    this.setZoom(z);
+    if (!before || this.zoom === 1) return;
+    // measure where that point went, and slide it back under the pointer
+    for (let i = 0; i < 2; i++) {
+      this.camera.updateMatrixWorld();
+      const after = this.pickPlane(clientX, clientY);
+      if (!after) return;
+      const p0 = this.imgToPlane(before[0], before[1]);
+      const p1 = this.imgToPlane(after[0], after[1]);
+      this.pan.x += p0.x - p1.x;
+      this.pan.y += p0.y - p1.y;
+      this.clampPan();
+      this.applyCamera();
+    }
   }
 
   panBy(dxPx: number, dyPx: number) {
