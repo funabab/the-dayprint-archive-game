@@ -111,6 +111,44 @@ export const api = {
   },
 };
 
+/**
+ * The player's finished daily print, kept on this device so the result screen can show
+ * their own work when they come back. Only the latest one is kept.
+ */
+export const keptPrint = {
+  save(editionId: string, canvas: HTMLCanvasElement) {
+    try {
+      const k = Math.min(1, 720 / canvas.width);
+      const c = document.createElement('canvas');
+      c.width = Math.round(canvas.width * k);
+      c.height = Math.round(canvas.height * k);
+      c.getContext('2d')!.drawImage(canvas, 0, 0, c.width, c.height);
+      localStorage.setItem('dayprint:print', JSON.stringify({ editionId, url: c.toDataURL('image/jpeg', 0.82) }));
+    } catch {
+      /* storage full or blocked: the result screen falls back to the print as it arrived */
+    }
+  },
+  async load(editionId: string, like: HTMLCanvasElement): Promise<HTMLCanvasElement | null> {
+    try {
+      const raw = localStorage.getItem('dayprint:print');
+      if (!raw) return null;
+      const kept: unknown = JSON.parse(raw);
+      if (typeof kept !== 'object' || kept === null || !('editionId' in kept) || !('url' in kept)) return null;
+      if (kept.editionId !== editionId || typeof kept.url !== 'string') return null;
+      const img = new Image();
+      img.src = kept.url;
+      await img.decode();
+      const c = document.createElement('canvas');
+      c.width = like.width;
+      c.height = like.height;
+      c.getContext('2d')!.drawImage(img, 0, 0, c.width, c.height);
+      return c;
+    } catch {
+      return null;
+    }
+  },
+};
+
 export const practice = {
   history(): Record<string, number> {
     return local.get<Record<string, number>>('practice', {});
