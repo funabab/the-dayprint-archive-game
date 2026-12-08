@@ -1034,11 +1034,11 @@ input[type='range']::-moz-range-thumb {
   text-align: center;
 }
 .proof-key:not(:disabled) {
-  animation: ready 1.6s ease-in-out infinite;
+  animation: ready 2s ease-in-out infinite;
 }
 @keyframes ready {
   50% {
-    transform: translateY(-3px) rotate(-1.5deg);
+    transform: scale(1.025);
   }
 }
 .proof-key:active:not(:disabled) {
