@@ -23,7 +23,7 @@ The final inspection re-scores the finished print and reports anything a later s
 
 ## Tools
 
-The tools lie on cloth rolls on the desk beside the print. Tap one to pick it up, and tap it again to put it down. Controls for the tool in hand sit on a short wooden strip at the bottom centre. With the glove on there are no controls: drag to tilt the print (it settles flat when you let go) and swipe sideways to turn it over. The work order opens from a button and is hidden otherwise.
+The tools lie on cloth rolls on the desk beside the print. Tap one to pick it up, and tap it again to put it down. Controls for the tool in hand sit on a short wooden strip at the bottom centre. With the glove on there are no controls, and the glove follows your pointer over the print: drag to tilt the print (it settles flat when you let go) and swipe sideways to turn it over. The work order opens from a button and is hidden otherwise.
 
 | Tool | Fault | What you do |
 | --- | --- | --- |
@@ -66,7 +66,7 @@ npm run build
 npm run dev          # devvit playtest (uploads to a test subreddit)
 ```
 
-Local preview falls back to localStorage for results, streaks and stats. Useful URLs:
+On Reddit everything a player keeps is in Redis: results, streaks, stats, settings (intro seen, sound mode), practice bests and the filed print. The webview's address changes with each app version, so browser storage is not relied on there. The local preview falls back to localStorage for all of these. Useful URLs:
 
 - `game.html?edition=lab-tear` (also `lab-dust`, `lab-heal`, `lab-tone`, `lab-cast`, `lab-colorize`): test a single tool.
 - `game.html?edition=1903-12-17-wright`: play a specific edition.
@@ -75,7 +75,7 @@ Local preview falls back to localStorage for results, streaks and stats. Useful 
 
 ### Server
 
-- `GET /api/init`, `POST /api/result`, `POST /api/comment` (`src/server/routes/api.ts`).
+- `GET /api/init`, `POST /api/result`, `POST /api/prefs`, `GET`/`POST /api/print`, `POST /api/comment` (`src/server/routes/api.ts`).
 - A scheduler task posts each day's edition at 00:05 UTC. A Redis NX key stops a retried run from posting twice.
 - Moderator menu items: "post today's print" and "post an edition".
 - The app also posts once on install.
