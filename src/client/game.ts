@@ -144,7 +144,9 @@ class Game {
     this.ui.proof.onclick = () => this.proof();
     window.addEventListener('pointerdown', () => sound.unlock(), { capture: true });
     window.addEventListener('keydown', (e) => this.onKey(e));
-    new ResizeObserver(() => this.layout()).observe(this.root);
+    // the hint can wrap onto a second line once the fonts load or the text changes: the print must move down with it
+    const relayout = new ResizeObserver(() => this.layout());
+    for (const el of [this.root, $('#topbar'), this.ui.dock]) relayout.observe(el);
 
     const params = new URLSearchParams(location.search);
     const asked = findEdition(params.get('edition'));
