@@ -6,7 +6,7 @@ Each day a post brings one damaged historical photograph from that date. Nobody 
 
 ## How a print plays
 
-1. **Examine.** Tilt the print under the lamp, flip it to read the slip on the back, and use the loupe.
+1. **Examine.** Tilt the print under the lamp, use the loupe, and tap the note tag on its corner to read what came in with it.
 2. **Write the work order.** Tick the faults you found, in the order you will treat them. Each missed fault and each fault that is not there costs a star. Missed faults are added to the end of the order, and the order is binding.
 3. **Treat and submit.** Each fault has its own tool. Each step you submit is graded 0–3 stars and is final.
 4. **Date it.** Say which year the print is from: within a year is three stars, within five is two, within fifteen is one.
@@ -23,7 +23,7 @@ Every step is graded on the print as it looks, not on a formula, and the final i
 
 ## Tools
 
-The tools lie on cloth rolls on the desk beside the print. Tap one to pick it up, and tap it again to put it down. Controls for the tool in hand sit on a short wooden strip at the bottom centre. With the glove on there are no controls, and the glove follows your pointer over the print: drag to tilt the print (it settles flat when you let go) and swipe sideways to turn it over. The work order opens from a button and is hidden otherwise.
+The tools lie on cloth rolls on the desk beside the print. Tap one to pick it up, and tap it again to put it down. Controls for the tool in hand sit on a short wooden strip at the bottom centre. With the glove on there are no controls, and the glove follows your pointer over the print: drag to tilt the print (it settles flat when you let go). The two pieces of a torn print tilt separately until they are rejoined. A note tag on the print's corner opens the note that came in with it. The work order opens from a button and is hidden otherwise.
 
 | Tool | Fault | What you do |
 | --- | --- | --- |
