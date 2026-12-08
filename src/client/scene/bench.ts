@@ -74,6 +74,9 @@ const CAM_TILT = (16 * Math.PI) / 180;
 const TOOL_SCALE: Record<Exclude<HeldTool, null>, number> = { bulb: 0.46, brush: 0.6, tweezers: 0.85, pen: 0.62, tint: 0.62, loupe: 0.8, glove: 0.4 };
 
 type Frag = {
+  /** Tilts the piece about its own middle while the print is still in two. */
+  pivot: THREE.Group;
+  centre: THREE.Vector3;
   group: THREE.Group;
   front: THREE.Mesh;
   back: THREE.Mesh;
@@ -146,8 +149,13 @@ export class Bench {
   private pan = new THREE.Vector2();
   private tilt = new THREE.Vector2();
   private tiltTarget = new THREE.Vector2();
-  private flip = 0;
-  private flipTarget = 0;
+  /** A torn print that has not been rejoined: each piece tilts on its own. */
+  private split = false;
+  /** Paper tag on the print's corner that opens the note. It lies on the print, under the tool in hand. */
+  private noteTag: THREE.Mesh | null = null;
+  private noteCanvas = makeCanvas(288, 128);
+  private noteUnread = true;
+  private noteT = 0;
   private dirtyPaper = false;
   private needsRender = true;
   private animating = 0;
@@ -482,7 +490,6 @@ export class Bench {
     const backTex = new THREE.CanvasTexture(this.back);
     backTex.colorSpace = THREE.SRGBColorSpace;
     const backMat = new THREE.MeshBasicMaterial({ map: backTex, side: THREE.BackSide });
-    // two-sided: the projection mirrors the piece when the print is turned over
     const shadowMat = new THREE.MeshBasicMaterial({ color: 0x0b0a14, transparent: true, opacity: 0.16, depthWrite: false, side: THREE.DoubleSide });
     const speckGeo = new THREE.CircleGeometry(1, 6);
     speckGeo.rotateX(-Math.PI / 2);
@@ -522,9 +529,126 @@ export class Bench {
         shadow.add(sm);
       }
       this.shadowGroup.add(shadow);
-      this.printGroup.add(group);
-      this.frags.push({ group, front, back, dust, dustShadow, shadow, specks, lift: 0, liftTarget: 0 });
+      const pivot = new THREE.Group();
+      pivot.add(group);
+      this.printGroup.add(pivot);
+      geo.computeBoundingBox();
+      const bb = geo.boundingBox!;
+      const centre = new THREE.Vector3((bb.min.x + bb.max.x) / 2, 0, -(bb.min.y + bb.max.y) / 2);
+      this.frags.push({ pivot, centre, group, front, back, dust, dustShadow, shadow, specks, lift: 0, liftTarget: 0 });
     });
+    this.buildNote();
+  }
+
+  private drawNote() {
+    const c = this.noteCanvas;
+    const x = ctx2d(c);
+    x.clearRect(0, 0, c.width, c.height);
+    const box = (y: number, fill: string) => {
+      x.beginPath();
+      x.roundRect(10, y, 252, 84, 16);
+      x.fillStyle = fill;
+      x.fill();
+    };
+    box(30, '#3b2418');
+    box(18, '#3b2418');
+    x.beginPath();
+    x.roundRect(16, 24, 240, 72, 11);
+    x.fillStyle = '#ffe08a';
+    x.fill();
+    // page icon
+    x.strokeStyle = '#3b2418';
+    x.lineWidth = 4.5;
+    x.lineJoin = 'round';
+    x.lineCap = 'round';
+    x.beginPath();
+    x.moveTo(40, 40);
+    x.lineTo(58, 40);
+    x.lineTo(68, 50);
+    x.lineTo(68, 80);
+    x.lineTo(40, 80);
+    x.closePath();
+    x.moveTo(48, 60);
+    x.lineTo(60, 60);
+    x.moveTo(48, 70);
+    x.lineTo(57, 70);
+    x.stroke();
+    x.fillStyle = '#3b2418';
+    x.font = '44px "Lilita One", sans-serif';
+    x.textBaseline = 'middle';
+    x.fillText('NOTE', 84, 62);
+    if (this.noteUnread) {
+      x.beginPath();
+      x.arc(258, 24, 15, 0, Math.PI * 2);
+      x.fillStyle = '#3b2418';
+      x.fill();
+      x.beginPath();
+      x.arc(258, 24, 10, 0, Math.PI * 2);
+      x.fillStyle = '#e2533f';
+      x.fill();
+    }
+  }
+
+  private buildNote() {
+    this.drawNote();
+    const tex = new THREE.CanvasTexture(this.noteCanvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 4;
+    const w = Math.max(this.printW, this.printH) * 0.17;
+    const geo = new THREE.PlaneGeometry(w, (w * this.noteCanvas.height) / this.noteCanvas.width);
+    geo.rotateX(-Math.PI / 2);
+    const tag = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false }));
+    const p = this.imgToPlane(0, 0);
+    tag.position.set(p.x, THICK + 0.004, p.y);
+    tag.rotation.y = 0.09;
+    tag.renderOrder = 3;
+    tag.visible = false;
+    this.frags[0]?.group.add(tag);
+    this.noteTag = tag;
+  }
+
+  /** Shows or hides the note tag; an unread one carries a red dot and wiggles. */
+  setNote(visible: boolean, unread: boolean) {
+    const tag = this.noteTag;
+    if (!tag) return;
+    if (tag.visible === visible && this.noteUnread === unread) return;
+    tag.visible = visible;
+    if (this.noteUnread !== unread) {
+      this.noteUnread = unread;
+      this.drawNote();
+      const map = (tag.material as THREE.MeshBasicMaterial).map;
+      if (map) map.needsUpdate = true;
+      tag.rotation.y = 0.09;
+      tag.scale.setScalar(1);
+    }
+    this.needsRender = true;
+  }
+
+  /**
+   * True when the pointer is on the note tag or close beside it. The glove is drawn larger than
+   * the pointer, so whenever the glove looks like it is on the tag, a tap has to count.
+   */
+  noteAt(clientX: number, clientY: number) {
+    const r = this.noteRect();
+    if (!r) return false;
+    const c = this.canvas.getBoundingClientRect();
+    const x = clientX - c.left;
+    const y = clientY - c.top;
+    const pad = Math.max(22, r.h * 0.7);
+    return x >= r.x - pad && x <= r.x + r.w + pad && y >= r.y - pad && y <= r.y + r.h + pad;
+  }
+
+  /** Screen rectangle of the note tag, for the tour. */
+  noteRect() {
+    const tag = this.noteTag;
+    if (!tag?.visible) return undefined;
+    tag.geometry.computeBoundingBox();
+    const bb = tag.geometry.boundingBox!;
+    tag.updateWorldMatrix(true, false);
+    const pts = [[bb.min.x, bb.min.z], [bb.max.x, bb.min.z], [bb.min.x, bb.max.z], [bb.max.x, bb.max.z]].map(([px, pz]) => this.toScreen(tag.localToWorld(new THREE.Vector3(px, 0, pz))));
+    const xs = pts.map((q) => q.x);
+    const ys = pts.map((q) => q.y);
+    return { x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) };
   }
 
   private drawPaper() {
@@ -554,71 +678,6 @@ export class Bench {
       x.fillStyle = 'rgba(120,100,70,0.06)';
       x.fillRect(Math.random() * W, Math.random() * H, 1.5, 1.5);
     }
-    // accession slip glued to the reverse
-    const sw = W * 0.72;
-    const sh = H * 0.62;
-    const sx = (W - sw) / 2;
-    const sy = (H - sh) / 2;
-    x.save();
-    x.translate(W / 2, H / 2);
-    x.rotate(-0.025);
-    x.translate(-W / 2, -H / 2);
-    x.fillStyle = '#fbf8f0';
-    x.shadowColor = 'rgba(0,0,0,0.12)';
-    x.shadowBlur = 6;
-    x.fillRect(sx, sy, sw, sh);
-    x.shadowBlur = 0;
-    // two strips of tape at the top corners
-    x.fillStyle = 'rgba(232,196,128,0.85)';
-    for (const tx of [sx + sw * 0.08, sx + sw * 0.78]) x.fillRect(tx, sy - sh * 0.035, sw * 0.14, sh * 0.07);
-    const ed = this.wb.ed;
-    const fs = Math.max(10, Math.round(sh * 0.062));
-    x.fillStyle = '#3b2418';
-    x.font = `${Math.round(fs * 1.25)}px "Lilita One", sans-serif`;
-    x.fillText('THE DAYPRINT ARCHIVE', sx + fs, sy + fs * 2.2);
-    x.font = `${Math.round(fs * 0.8)}px "Special Elite", monospace`;
-    x.fillStyle = '#6b6570';
-    x.fillText(ed.lab ? `PRACTICE SHEET ${ed.id.toUpperCase()}` : `RECEIVED ${ed.eventDate.slice(5)} · YEAR UNKNOWN`, sx + fs, sy + fs * 3.4);
-    const lines = [
-      ['Medium', ed.slip.medium],
-      ['Copy', ed.slip.copy],
-      ['Note', ed.slip.clue],
-    ];
-    let yy = sy + fs * 5;
-    x.font = `${Math.round(fs * 0.85)}px "Special Elite", monospace`;
-    for (const [label, text] of lines) {
-      x.fillStyle = '#8b8490';
-      x.fillText(label!.toUpperCase(), sx + fs, yy);
-      x.fillStyle = '#3b2418';
-      yy = this.wrap(x, text!, sx + fs * 6, yy, sw - fs * 7, fs * 1.15);
-      yy += fs * 0.6;
-    }
-    x.restore();
-  }
-
-  private wrap(x: CanvasRenderingContext2D, text: string, left: number, top: number, width: number, lh: number) {
-    const words = text.split(' ');
-    let line = '';
-    let y = top;
-    for (const w of words) {
-      const test = line ? `${line} ${w}` : w;
-      if (x.measureText(test).width > width && line) {
-        x.fillText(line, left, y);
-        line = w;
-        y += lh;
-      } else line = test;
-    }
-    if (line) x.fillText(line, left, y);
-    return y + lh;
-  }
-
-  redrawBack() {
-    this.drawBack();
-    for (const f of this.frags) {
-      const mat = f.back.material as THREE.MeshBasicMaterial;
-      if (mat.map) mat.map.needsUpdate = true;
-    }
-    this.needsRender = true;
   }
 
   private updatePaper(rect: { x: number; y: number; w: number; h: number } | null) {
@@ -803,8 +862,7 @@ export class Bench {
     }
     const p = this.imgToPlane(world[0], world[1]);
     this.printGroup.updateMatrixWorld();
-    // on a turned-over print the face that is up is the back
-    const tip = this.printGroup.localToWorld(new THREE.Vector3(p.x, this.isFlipped() ? -THICK : THICK, p.y));
+    const tip = this.printGroup.localToWorld(new THREE.Vector3(p.x, THICK, p.y));
     this.rigPressTarget = pressed ? 1 : 0;
     if (HELD_FLAT.includes(this.held)) {
       this.rigTarget.copy(tip).add(new THREE.Vector3(0, this.held === 'glove' ? 0.12 : 0.2, 0));
@@ -1233,23 +1291,21 @@ export class Bench {
 
   /** Inspection tilt in degrees (x: forward/back, y: left/right). */
   setTilt(x: number, y: number) {
+    // decided as the tilt starts, so the pieces never change their mind halfway
+    if (!this.tiltTarget.x && !this.tiltTarget.y && !this.tilt.x && !this.tilt.y) this.split = this.inTwo();
     this.tiltTarget.set(Math.max(-15, Math.min(15, x)), Math.max(-22, Math.min(22, y)));
     this.animating = Math.max(this.animating, 1);
   }
 
+  /** True while a torn print's loose piece is not seated against the other. */
+  private inTwo() {
+    const pose = this.wb.pose;
+    if (this.frags.length < 2 || !pose) return false;
+    return Math.max(...this.wb.landmarkErrors()) > 0.012 || Math.abs(pose.a) > (2.5 * Math.PI) / 180;
+  }
+
   getTilt() {
     return this.tiltTarget.clone();
-  }
-
-  /** Turn the print over. dir is the way the hand moved: -1 carries the right edge over to the left. */
-  toggleFlip(dir: 1 | -1 = -1) {
-    this.flipTarget -= dir;
-    this.animating = Math.max(this.animating, 1);
-    return this.isFlipped();
-  }
-
-  isFlipped() {
-    return Math.abs(this.flipTarget) % 2 === 1;
   }
 
   /* ================================================================ picking */
@@ -1261,7 +1317,6 @@ export class Bench {
 
   /** What part of the print is under the pointer, if any. */
   pick(clientX: number, clientY: number): Hit | null {
-    if (this.isFlipped()) return null;
     this.raycaster.setFromCamera(this.ndc(clientX, clientY), this.camera);
     this.printGroup.updateMatrixWorld(true);
     const hits = this.raycaster.intersectObjects(
@@ -1275,15 +1330,6 @@ export class Bench {
     const ly = (1 - hit.uv.y) * this.PH - this.m;
     const world = frag === 1 && this.wb.pose ? applyPose(this.wb.pose, lx, ly) : ([lx, ly] as Vec2);
     return { local: [lx, ly], world, frag };
-  }
-
-  /** The point under the pointer on the back of a turned-over print, or null when the pointer is off the paper. */
-  pickBack(clientX: number, clientY: number): Vec2 | null {
-    if (!this.isFlipped()) return null;
-    const p = this.pickPlane(clientX, clientY);
-    if (!p) return null;
-    const [x, y] = p;
-    return x >= -this.m && x <= this.PW - this.m && y >= -this.m && y <= this.PH - this.m ? p : null;
   }
 
   /** Print-space image point under the pointer, even off the paper (for drags). */
@@ -1369,18 +1415,28 @@ export class Bench {
       return Math.abs(n - target) < 1e-4 ? target : n;
     };
 
-    // tilt + flip
+    // an unread note tag gives a short wiggle every so often
+    if (this.noteTag?.visible && this.noteUnread) {
+      this.noteT += dt;
+      const ph = (this.noteT % 1.8) / 1.8;
+      const k = ph > 0.65 ? Math.sin(((ph - 0.65) / 0.35) * Math.PI * 3) * (1 - (ph - 0.65) / 0.35) : 0;
+      this.noteTag.rotation.y = 0.09 + k * 0.16;
+      this.noteTag.scale.setScalar(1 + Math.abs(k) * 0.1);
+      this.needsRender = true;
+    }
+
+    // tilt
     this.tilt.x = ease(this.tilt.x, this.tiltTarget.x, 10);
     this.tilt.y = ease(this.tilt.y, this.tiltTarget.y, 10);
-    this.flip = ease(this.flip, this.flipTarget, 7);
     const tx = (this.tilt.x * Math.PI) / 180;
     const ty = (this.tilt.y * Math.PI) / 180;
-    this.printGroup.rotation.set(tx, 0, ty + this.flip * Math.PI);
+    const split = this.split;
+    this.printGroup.rotation.set(split ? 0 : tx, 0, split ? 0 : ty);
     // the lowest corner drops by both tilts together: lift the print so it never cuts into the mat
     const reach = (Math.abs(Math.sin(tx)) * this.printH + Math.abs(Math.sin(ty)) * this.printW) / 2;
     this.bump = ease(this.bump, 0, 9);
     const hop = Math.sin(Math.min(1, this.bump) * Math.PI) * 0.05;
-    this.printGroup.position.y = 0.004 + reach + hop + Math.abs(Math.sin(this.flip * Math.PI)) * this.printW * 0.5;
+    this.printGroup.position.y = 0.004 + reach * (split ? 0.6 : 1) + hop;
 
     // fragments lift; each shadow is the piece itself projected onto the mat along the light,
     // so it tilts, slides and turns over with the print
@@ -1388,7 +1444,12 @@ export class Bench {
     for (const f of this.frags) {
       f.lift = ease(f.lift, f.liftTarget, 12);
       f.group.position.y = f.lift;
-      f.group.updateMatrixWorld(true);
+      // a loose piece turns about its own middle: R about c is R with the offset c − R·c
+      f.group.updateMatrix();
+      const c = f.centre.clone().applyMatrix4(f.group.matrix);
+      f.pivot.rotation.set(split ? tx : 0, 0, split ? ty : 0);
+      f.pivot.position.copy(c).sub(c.clone().applyEuler(f.pivot.rotation));
+      f.pivot.updateMatrixWorld(true);
       f.shadow.matrix.multiplyMatrices(SHADOW_PROJ, f.group.matrixWorld);
       f.shadow.matrixWorldNeedsUpdate = true;
       // dust shadows slide further when the light rakes across
