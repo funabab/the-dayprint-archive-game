@@ -144,7 +144,8 @@ export const prepare = (ed: Edition, img: HTMLImageElement): Prepared => {
   const rand = rng(dmg.seed);
   const d = new Uint8ClampedArray(truth.data);
 
-  if (dmg.fade) {
+  const fade = () => {
+    if (!dmg.fade) return;
     const { black, white, gamma } = dmg.fade;
     const lut = new Uint8ClampedArray(256);
     for (let v = 0; v < 256; v++) lut[v] = Math.round((black + (white - black) * Math.pow(v / 255, gamma)) * 255);
@@ -153,14 +154,26 @@ export const prepare = (ed: Edition, img: HTMLImageElement): Prepared => {
       d[i + 1] = lut[d[i + 1]!]!;
       d[i + 2] = lut[d[i + 2]!]!;
     }
-  }
-  if (dmg.cast) {
+  };
+  const cast = () => {
+    if (!dmg.cast) return;
     const { r, g, b } = dmg.cast;
     for (let i = 0; i < d.length; i += 4) {
       d[i] = d[i]! * r;
       d[i + 1] = d[i + 1]! * g;
       d[i + 2] = d[i + 2]! * b;
     }
+  };
+  // The two faults are laid down in the reverse of the order the work order treats them,
+  // so working in that order undoes each one exactly. Out of order, a little colour stays behind.
+  const kinds = ed.steps.map((st) => st.kind);
+  const toneThenCast = kinds.includes('tone') && kinds.indexOf('cast') > kinds.indexOf('tone');
+  if (toneThenCast) {
+    cast();
+    fade();
+  } else {
+    fade();
+    cast();
   }
 
   const damaged = new ImageData(d, w, h);

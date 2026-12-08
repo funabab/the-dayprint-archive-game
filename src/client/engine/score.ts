@@ -179,6 +179,54 @@ export const scoreTone = (b: Workbench): Verdict => {
 
 /* ------------------------------------------------------------------ cast */
 
+/** Mean colour of each grey patch on the printed control strip, or none if the print has no strip. */
+export const stripPatches = (b: Workbench, data: Uint8ClampedArray): [number, number, number][] => {
+  const stripH = b.h - b.prep.photoHeight;
+  if (stripH <= 0) return [];
+  const pad = Math.round(stripH * 0.18);
+  const n = 7;
+  const pw = (b.w - pad * (n + 1)) / n;
+  const y0 = b.prep.photoHeight + pad + 2;
+  const y1 = b.h - pad - 2;
+  const out: [number, number, number][] = [];
+  for (let i = 0; i < n; i++) {
+    const x0 = Math.round(pad + i * (pw + pad) + pw * 0.2);
+    const x1 = Math.round(x0 + pw * 0.6);
+    let r = 0;
+    let g = 0;
+    let bl = 0;
+    let c = 0;
+    for (let y = y0; y < y1; y++)
+      for (let x = x0; x < x1; x++) {
+        const o = (y * b.w + x) * 4;
+        r += data[o]!;
+        g += data[o + 1]!;
+        bl += data[o + 2]!;
+        c++;
+      }
+    if (c) out.push([r / c, g / c, bl / c]);
+  }
+  return out;
+};
+
+/**
+ * How far the grey patches are from grey: their average colour with brightness divided out
+ * (1,1,1 is neutral). Brighter patches count for more; clipped and near-black ones are left out.
+ */
+const patchCast = (patches: [number, number, number][]): [number, number, number] | null => {
+  const sum = [0, 0, 0];
+  let wgt = 0;
+  for (const [r, g, bl] of patches) {
+    const m = (r + g + bl) / 3;
+    if (m < 16 || Math.max(r, g, bl) > 250) continue;
+    sum[0]! += r;
+    sum[1]! += g;
+    sum[2]! += bl;
+    wgt += m;
+  }
+  return wgt ? [sum[0]! / wgt, sum[1]! / wgt, sum[2]! / wgt] : null;
+};
+
 export const scoreCast = (b: Workbench): Verdict => {
   const cast = b.ed.damage.cast ?? { r: 1, g: 1, b: 1 };
   const p = b.bakedCast ?? b.cast ?? IDENTITY_CAST;
@@ -187,9 +235,13 @@ export const scoreCast = (b: Workbench): Verdict => {
     const m = (v[0] + v[1] + v[2]) / 3;
     return v.map((x) => x / m) as [number, number, number];
   };
-  const d = norm([cast.r, cast.g, cast.b]);
-  const c = norm([d[0] * gp[0], d[1] * gp[1], d[2] * gp[2]]);
   const err = (v: number[]) => Math.hypot(v[0]! - 1, v[1]! - 1, v[2]! - 1);
+  // Graded on the patches as they now look on the print, the same ones the player reads.
+  // A print without a strip falls back to the recipe.
+  const seen = patchCast(stripPatches(b, b.display.data));
+  const start = patchCast(stripPatches(b, b.prep.damaged.data));
+  const d = start ?? norm([cast.r, cast.g, cast.b]);
+  const c = seen && start ? seen : norm([d[0] * gp[0], d[1] * gp[1], d[2] * gp[2]]);
   const e0 = err(d);
   if (e0 < 1e-4) return { kind: 'cast', stars: 3, note: 'There was no cast to correct.', quality: 1 };
   const q = 1 - err(c) / e0;
@@ -207,7 +259,7 @@ export const scoreCast = (b: Workbench): Verdict => {
       : parts.length
         ? `The neutral patches are ${parts.join(' and ')}.`
         : 'Nearly neutral.';
-  return { kind: 'cast', stars, note, quality: clamp(q) };
+  return { kind: 'cast', stars, note, quality: clamp(q), detail: String(Math.round(err(c) * 100)) };
 };
 
 /* ------------------------------------------------------------------ colourize */
