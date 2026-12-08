@@ -7,6 +7,5 @@ const set = (id: string, svg: string) => {
 
 set('btn-help', ICONS.help);
 set('btn-archive', ICONS.drawer);
-set('btn-flip', ICONS.flip);
 set('btn-fit', ICONS.fit);
 set('btn-list', ICONS.list);

@@ -61,7 +61,6 @@ export const ICONS = {
     '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 19h18" stroke="currentColor" stroke-width="1.6"/><path d="M4 18c2-1 3-9 6-10s4 7 6 8 3-4 4-5v7H4z" fill="currentColor" opacity=".55"/><path d="M5 21l2-2 2 2zM11 21l2-2 2 2zM17 21l2-2 2 2z" fill="currentColor"/></svg>',
   balance:
     '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="10" r="5.5" fill="#e98a6a" opacity=".85"/><circle cx="15" cy="10" r="5.5" fill="#7fa6e8" opacity=".85"/><circle cx="12" cy="15" r="5.5" fill="#8fd39a" opacity=".85"/></svg>',
-  flip: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h12l-3-3M20 16H8l3 3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   sound:
     '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9z" fill="currentColor"/><path d="M16 8.5a5 5 0 010 7M18.5 6a8.5 8.5 0 010 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>',
   mute: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9z" fill="currentColor"/><path d="M16 9l5 6M21 9l-5 6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>',
