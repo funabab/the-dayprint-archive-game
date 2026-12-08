@@ -4,7 +4,7 @@ import type { Speck } from '../engine/damage';
 import { ctx2d, makeCanvas } from '../engine/raster';
 import type { Workbench } from '../engine/workbench';
 import { applyPose } from '../engine/workbench';
-import { blobTexture, groundGradient, matTexture, type ModelName, PALETTE, sparkTexture, toon, windowTexture, woodTexture } from './assets';
+import { blobTexture, groundGradient, matTexture, type ModelName, PALETTE, rayTexture, sparkTexture, toon, windowTexture, woodTexture } from './assets';
 
 export type Hit = {
   /** Image pixels in the fragment's own coordinates (what the brush paints). */
@@ -26,7 +26,18 @@ const RACK_PPU = 256;
 const RACK_GAP = 0.16;
 const SIDE_W = 0.68;
 /** Models authored lying flat; the rest stand along +Y and are laid down. */
-const FLAT_MODELS: ModelName[] = ['glove', 'step_wedge', 'gels'];
+/**
+ * Flattens a point onto the mat along the afternoon light: x and z slide with height.
+ * The small constant offset keeps a contact shadow under a print lying flat.
+ */
+const SHADOW_Y = 0.001;
+const SHADOW_PROJ = new THREE.Matrix4().set(
+  1, 0.5, 0, 0.012 - 0.5 * SHADOW_Y,
+  0, 0, 0, SHADOW_Y,
+  0, 0.36, 1, 0.012 - 0.36 * SHADOW_Y,
+  0, 0, 0, 1,
+);
+const FLAT_MODELS: ModelName[] = ['glove', 'step_wedge', 'colour_dial'];
 
 export type HeldTool = 'bulb' | 'brush' | 'tweezers' | 'pen' | 'tint' | 'loupe' | null;
 
@@ -135,6 +146,12 @@ export class Bench {
   private dirtyPaper = false;
   private needsRender = true;
   private animating = 0;
+  private rays: { mesh: THREE.Mesh; base: number; phase: number }[] = [];
+  private motes: THREE.Points | null = null;
+  private moteHome = new Float32Array(0);
+  private moteSeed: number[] = [];
+  private ambientAt = 0;
+  private stillAir = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   private lastT = performance.now();
   private disposed = false;
   onFrame: (() => void) | null = null;
@@ -303,11 +320,71 @@ export class Bench {
     put('ArchiveBox', -right - 0.95, -0.03, -0.25, 0.14, 0.95);
     put('Mug', -right - 0.3, -0.03, mh / 2 - 0.15, -0.5, 0.72);
     put('FilmLying', -right - 0.75, -0.03, mh / 2 + 0.55, 0.9, 0.8);
-    put('Film', right + 0.12, 0, top + 0.45, 0, 0.72);
-    put('Ink', right + 0.05, 0, top + 1.2, 0.4, 0.75);
-    put('Tape', right + 0.1, 0, 0.35, 0.3, 0.62);
-    put('Weight', right - 0.02, 0, mh / 2 - 0.5, 0, 0.62);
-    put('Notebook', right + 1.5, -0.03, 0.9, -0.22);
+    // each keeps clear of its neighbours: nothing on the desk may pass through anything else
+    put('Film', right + 0.18, -0.03, top + 0.3, 0, 0.72);
+    put('Ink', right + 0.34, -0.03, -0.3, 0.4, 0.75);
+    put('Tape', right + 0.3, -0.03, 0.3, 0.3, 0.62);
+    put('Weight', right + 0.22, -0.03, 0.82, 0, 0.62);
+    put('Notebook', right + 1.75, -0.03, 1.0, -0.22);
+    this.buildRays(-right, top);
+  }
+
+  /** Shafts of window light across the top-left of the desk, with dust drifting in them. */
+  private buildRays(left: number, top: number) {
+    const dir = new THREE.Vector2(0.83, 0.56).normalize();
+    const tex = rayTexture();
+    const specs = [
+      { off: -1.5, w: 0.5, len: 7.2, o: 0.17 },
+      { off: -0.75, w: 0.95, len: 8.0, o: 0.22 },
+      { off: 0.0, w: 0.42, len: 7.5, o: 0.15 },
+      { off: 0.7, w: 1.15, len: 8.4, o: 0.2 },
+      { off: 1.55, w: 0.6, len: 7.6, o: 0.14 },
+    ];
+    specs.forEach((sp, i) => {
+      const m = new THREE.Mesh(
+        new THREE.PlaneGeometry(sp.w, sp.len),
+        new THREE.MeshBasicMaterial({ map: tex, color: '#ffe3a8', transparent: true, opacity: sp.o, blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false }),
+      );
+      // the far end of each shaft dies out around the top-left corner of the mat
+      const ex = left - 0.1 - dir.y * sp.off + dir.x * (i % 2 ? 1.5 : 0.8);
+      const ez = top + 0.5 + dir.x * sp.off + dir.y * (i % 2 ? 1.5 : 0.8);
+      m.rotation.set(-Math.PI / 2, 0, Math.atan2(dir.x, dir.y));
+      m.position.set(ex - (dir.x * sp.len) / 2, 0.9, ez - (dir.y * sp.len) / 2);
+      m.renderOrder = 6;
+      this.scene.add(m);
+      this.rays.push({ mesh: m, base: sp.o, phase: i * 1.7 });
+    });
+    const glow = new THREE.Mesh(
+      new THREE.PlaneGeometry(7, 7),
+      new THREE.MeshBasicMaterial({ map: blobTexture(0.05), color: '#ffd9a0', transparent: true, opacity: 0.22, blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false }),
+    );
+    glow.rotation.x = -Math.PI / 2;
+    glow.position.set(left - 2.6, 0.9, top - 1.3);
+    glow.renderOrder = 6;
+    this.scene.add(glow);
+
+    const N = 46;
+    const pos = new Float32Array(N * 3);
+    let seed = 11;
+    const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+    for (let i = 0; i < N; i++) {
+      const along = -rnd() * 4.6 + 0.5;
+      const across = (rnd() - 0.5) * 3.6;
+      pos[i * 3] = left - 0.1 + dir.x * along - dir.y * across;
+      pos[i * 3 + 1] = 0.25 + rnd() * 0.8;
+      pos[i * 3 + 2] = top + 0.5 + dir.y * along + dir.x * across;
+      this.moteSeed.push(rnd() * 6.28);
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    this.motes = new THREE.Points(
+      geo,
+      new THREE.PointsMaterial({ map: blobTexture(0.2), color: '#fff0cc', size: 0.045, transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false }),
+    );
+    this.motes.frustumCulled = false;
+    this.motes.renderOrder = 7;
+    this.moteHome = pos.slice();
+    this.scene.add(this.motes);
   }
 
   private planarUV(geo: THREE.BufferGeometry, w: number, h: number, mirror = false) {
@@ -400,7 +477,8 @@ export class Bench {
     const backTex = new THREE.CanvasTexture(this.back);
     backTex.colorSpace = THREE.SRGBColorSpace;
     const backMat = new THREE.MeshBasicMaterial({ map: backTex, side: THREE.BackSide });
-    const shadowMat = new THREE.MeshBasicMaterial({ color: 0x0b0a14, transparent: true, opacity: 0.16, depthWrite: false });
+    // two-sided: the projection mirrors the piece when the print is turned over
+    const shadowMat = new THREE.MeshBasicMaterial({ color: 0x0b0a14, transparent: true, opacity: 0.16, depthWrite: false, side: THREE.DoubleSide });
     const speckGeo = new THREE.CircleGeometry(1, 6);
     speckGeo.rotateX(-Math.PI / 2);
     const speckMat = new THREE.MeshBasicMaterial({ color: '#ece7db' });
@@ -428,12 +506,14 @@ export class Bench {
       group.add(dustShadow, dust);
 
       const shadow = new THREE.Group();
+      shadow.matrixAutoUpdate = false;
       const sgeo = new THREE.ShapeGeometry(shape, 1);
       for (let l = 0; l < 3; l++) {
         const sm = new THREE.Mesh(sgeo, shadowMat);
         sm.rotation.x = -Math.PI / 2;
         sm.scale.setScalar(1 + l * 0.012);
         sm.renderOrder = -2;
+        sm.frustumCulled = false;
         shadow.add(sm);
       }
       this.shadowGroup.add(shadow);
@@ -1147,7 +1227,7 @@ export class Bench {
 
   /** Inspection tilt in degrees (x: forward/back, y: left/right). */
   setTilt(x: number, y: number) {
-    this.tiltTarget.set(Math.max(-20, Math.min(20, x)), Math.max(-30, Math.min(30, y)));
+    this.tiltTarget.set(Math.max(-15, Math.min(15, x)), Math.max(-22, Math.min(22, y)));
     this.animating = Math.max(this.animating, 1);
   }
 
@@ -1155,14 +1235,15 @@ export class Bench {
     return this.tiltTarget.clone();
   }
 
-  toggleFlip() {
-    this.flipTarget = this.flipTarget ? 0 : 1;
+  /** Turn the print over. dir is the way the hand moved: -1 carries the right edge over to the left. */
+  toggleFlip(dir: 1 | -1 = -1) {
+    this.flipTarget -= dir;
     this.animating = Math.max(this.animating, 1);
-    return this.flipTarget === 1;
+    return this.isFlipped();
   }
 
   isFlipped() {
-    return this.flipTarget === 1;
+    return Math.abs(this.flipTarget) % 2 === 1;
   }
 
   /* ================================================================ picking */
@@ -1174,7 +1255,7 @@ export class Bench {
 
   /** What part of the print is under the pointer, if any. */
   pick(clientX: number, clientY: number): Hit | null {
-    if (this.flipTarget) return null;
+    if (this.isFlipped()) return null;
     this.raycaster.setFromCamera(this.ndc(clientX, clientY), this.camera);
     this.printGroup.updateMatrixWorld(true);
     const hits = this.raycaster.intersectObjects(
@@ -1280,22 +1361,21 @@ export class Bench {
     const tx = (this.tilt.x * Math.PI) / 180;
     const ty = (this.tilt.y * Math.PI) / 180;
     this.printGroup.rotation.set(tx, 0, ty + this.flip * Math.PI);
-    const reach = Math.max(Math.abs(Math.sin(tx)) * this.printH, Math.abs(Math.sin(ty)) * this.printW) / 2;
+    // the lowest corner drops by both tilts together: lift the print so it never cuts into the mat
+    const reach = (Math.abs(Math.sin(tx)) * this.printH + Math.abs(Math.sin(ty)) * this.printW) / 2;
     this.bump = ease(this.bump, 0, 9);
     const hop = Math.sin(Math.min(1, this.bump) * Math.PI) * 0.05;
-    this.printGroup.position.y = 0.004 + reach + hop + Math.sin(this.flip * Math.PI) * this.printW * 0.5;
+    this.printGroup.position.y = 0.004 + reach + hop + Math.abs(Math.sin(this.flip * Math.PI)) * this.printW * 0.5;
 
-    // fragments lift, shadows follow on the mat
+    // fragments lift; each shadow is the piece itself projected onto the mat along the light,
+    // so it tilts, slides and turns over with the print
+    this.printGroup.updateMatrixWorld(true);
     for (const f of this.frags) {
       f.lift = ease(f.lift, f.liftTarget, 12);
       f.group.position.y = f.lift;
-      const tiltLift = this.printGroup.position.y;
-      const off = (f.lift + tiltLift) * 0.55;
-      f.shadow.position.set(f.group.position.x + off + 0.012, 0.001, f.group.position.z + off * 0.7 + 0.012);
-      f.shadow.rotation.y = f.group.rotation.y;
-      f.shadow.visible = this.flip < 0.05;
-      const sc = 1 + (f.lift + tiltLift) * 0.12;
-      f.shadow.scale.setScalar(sc);
+      f.group.updateMatrixWorld(true);
+      f.shadow.matrix.multiplyMatrices(SHADOW_PROJ, f.group.matrixWorld);
+      f.shadow.matrixWorldNeedsUpdate = true;
       // dust shadows slide further when the light rakes across
       const rake = 1 + Math.abs(this.tilt.y) * 0.18 + Math.abs(this.tilt.x) * 0.18;
       f.dustShadow.position.set(0.004 * (rake - 1) * Math.sign(this.tilt.y || 1), 0, 0.003 * (rake - 1));
@@ -1339,7 +1419,7 @@ export class Bench {
       const want = this.rackDone.has(t.key) ? 0 : t.key === this.rackHover ? 0.09 : on ? 0.05 : 0;
       t.lift = ease(t.lift, want, 14);
       t.obj.position.y = t.baseY + t.lift;
-      t.obj.visible = !(on && this.rig.visible);
+      t.obj.visible = !(on && this.held !== null && this.rig.visible);
     }
 
     // rings of air and sparkles
@@ -1399,6 +1479,27 @@ export class Bench {
     } else if (this.flyMesh.count) {
       this.flyMesh.count = 0;
       moving = true;
+    }
+
+    // the light breathes and dust drifts in it: redrawn a few times a second, not every frame
+    if (!this.stillAir && t - this.ambientAt > 66) {
+      this.ambientAt = t;
+      const s = t / 1000;
+      for (const r of this.rays) (r.mesh.material as THREE.MeshBasicMaterial).opacity = r.base * (0.72 + 0.28 * Math.sin(s * 0.35 + r.phase));
+      if (this.motes) {
+        const attr = this.motes.geometry.getAttribute('position');
+        for (let i = 0; i < attr.count; i++) {
+          const k = this.moteSeed[i]!;
+          attr.setXYZ(
+            i,
+            this.moteHome[i * 3]! + Math.sin(s * 0.11 + k) * 0.22,
+            this.moteHome[i * 3 + 1]! + Math.sin(s * 0.17 + k * 2.3) * 0.16,
+            this.moteHome[i * 3 + 2]! + Math.cos(s * 0.09 + k * 1.7) * 0.2,
+          );
+        }
+        attr.needsUpdate = true;
+      }
+      this.needsRender = true;
     }
 
     if (this.dirtyPaper) {
