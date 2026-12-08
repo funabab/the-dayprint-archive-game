@@ -1,0 +1,104 @@
+{
+ "id": "lab-heal",
+ "eventDate": "1941-12-07",
+ "title": "Retouch pen · heal a scratch",
+ "dispatch": "December 7, 1941 · Pearl Harbor, Hawaii",
+ "origin": "Archival photograph",
+ "image": {
+  "src": "editions/img/1941-12-07-arizona.webp",
+  "width": 1024,
+  "height": 810,
+  "mono": true
+ },
+ "damage": {
+  "seed": 13,
+  "scratches": [
+   {
+    "points": [
+     [
+      0.31,
+      0.63
+     ],
+     [
+      0.42,
+      0.6
+     ],
+     [
+      0.52,
+      0.575
+     ],
+     [
+      0.62,
+      0.54
+     ],
+     [
+      0.71,
+      0.505
+     ]
+    ],
+    "width": 3.2
+   },
+   {
+    "points": [
+     [
+      0.08,
+      0.3
+     ],
+     [
+      0.15,
+      0.33
+     ],
+     [
+      0.24,
+      0.355
+     ]
+    ],
+    "width": 2.6
+   }
+  ],
+  "fixedSpecks": [
+   {
+    "at": [
+     0.27,
+     0.45
+    ],
+    "radius": 0.035,
+    "count": 4
+   }
+  ]
+ },
+ "details": [
+  {
+   "label": "the tilted foremast",
+   "at": [
+    0.53,
+    0.32
+   ]
+  },
+  {
+   "label": "the waterline",
+   "at": [
+    0.56,
+    0.895
+   ]
+  }
+ ],
+ "slip": {
+  "medium": "Gelatin silver print, working copy",
+  "copy": "Torn across the mast.",
+  "clue": "A scratch runs across the tear and dust lies in the scratches. Join and clean before you retouch."
+ },
+ "reveal": {
+  "caption": "On the morning of December 7, 1941, Japanese naval aircraft attacked the U.S. Pacific Fleet at Pearl Harbor, Hawaii. The battleship USS Arizona exploded and sank; 1,177 of her crew were killed, nearly half of all Americans who died in the attack. Her wreck is now the USS Arizona Memorial.",
+  "credit": "U.S. Navy photograph · National Archives, NAID 195617",
+  "rights": "Work of the U.S. federal government, public domain.",
+  "sourceUrl": "https://catalog.archives.gov/id/195617",
+  "readMoreUrl": "https://en.wikipedia.org/wiki/USS_Arizona_(BB-39)",
+  "readMoreLabel": "Read the record",
+  "alt": "The forward mast of USS Arizona leans over as thick black smoke pours across the harbour."
+ },
+ "lab": true,
+ "steps": [
+  "heal"
+ ]
+}

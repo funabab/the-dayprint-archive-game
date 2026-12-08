@@ -1,0 +1,56 @@
+{
+ "id": "lab-tone",
+ "eventDate": "1972-12-07",
+ "title": "Levels · recover the tone",
+ "dispatch": "December 7, 1972 · Apollo 17, en route to the Moon",
+ "origin": "Archival photograph",
+ "image": {
+  "src": "editions/img/1972-12-07-apollo17.webp",
+  "width": 800,
+  "height": 800,
+  "mono": false
+ },
+ "controlStrip": true,
+ "damage": {
+  "seed": 14,
+  "fade": {
+   "black": 0.17,
+   "white": 0.79,
+   "gamma": 1.12
+  }
+ },
+ "details": [
+  {
+   "label": "Cloud bands south of Africa",
+   "at": [
+    0.5,
+    0.6
+   ]
+  },
+  {
+   "label": "Antarctic ice",
+   "at": [
+    0.6,
+    0.86
+   ]
+  }
+ ],
+ "slip": {
+  "medium": "Chromogenic colour print, faded copy",
+  "copy": "Dyes have shifted warm.",
+  "clue": "The dyes shifted and the whole print faded. Check the grey patches."
+ },
+ "reveal": {
+  "caption": "On December 7, 1972, about five hours after launch, the crew of Apollo 17 photographed the whole Earth, fully lit by the Sun, on their way to the Moon. Africa, the Arabian Peninsula, Madagascar and the Antarctic ice cap are all visible. It became one of the most reproduced photographs ever made.",
+  "credit": "NASA / Apollo 17 crew · frame AS17-148-22727",
+  "rights": "NASA imagery is generally not subject to copyright in the United States.",
+  "sourceUrl": "https://www.nasa.gov/image-article/blue-marble-image-of-earth-from-apollo-17/",
+  "readMoreUrl": "https://en.wikipedia.org/wiki/The_Blue_Marble",
+  "readMoreLabel": "Read the record",
+  "alt": "The full disc of Earth: Africa and Arabia at top, swirling white clouds, and the Antarctic ice cap at the bottom."
+ },
+ "lab": true,
+ "steps": [
+  "tone"
+ ]
+}

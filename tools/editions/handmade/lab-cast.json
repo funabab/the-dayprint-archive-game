@@ -1,0 +1,250 @@
+{
+ "id": "lab-cast",
+ "eventDate": "1903-12-17",
+ "title": "Balance · remove a cast",
+ "dispatch": "December 17, 1903 · Kill Devil Hills, North Carolina",
+ "origin": "Archival photograph",
+ "image": {
+  "src": "editions/img/1903-12-17-wright.webp",
+  "width": 1024,
+  "height": 664,
+  "mono": true
+ },
+ "controlStrip": true,
+ "damage": {
+  "seed": 15,
+  "cast": {
+   "r": 1.07,
+   "g": 0.99,
+   "b": 0.78
+  }
+ },
+ "colorize": {
+  "regions": [
+   {
+    "id": "wings",
+    "label": "Upper wing",
+    "swatch": "#efe2c4",
+    "hue": [
+     30,
+     60
+    ],
+    "polygon": [
+     [
+      0.285,
+      0.392
+     ],
+     [
+      0.484,
+      0.358
+     ],
+     [
+      0.822,
+      0.333
+     ],
+     [
+      0.822,
+      0.349
+     ],
+     [
+      0.484,
+      0.374
+     ],
+     [
+      0.285,
+      0.407
+     ]
+    ],
+    "evidence": {
+     "note": "This aircraft survives in a museum. Its wings are covered in unbleached muslin, a pale cream cotton, not white paint.",
+     "source": "Smithsonian National Air and Space Museum",
+     "url": "https://airandspace.si.edu/collection-objects/1903-wright-flyer/nasm_A19610048000"
+    }
+   },
+   {
+    "id": "lower-wing",
+    "label": "Lower wing",
+    "swatch": "#efe2c4",
+    "hue": [
+     30,
+     60
+    ],
+    "polygon": [
+     [
+      0.2875,
+      0.514
+     ],
+     [
+      0.484,
+      0.492
+     ],
+     [
+      0.825,
+      0.473
+     ],
+     [
+      0.825,
+      0.489
+     ],
+     [
+      0.484,
+      0.509
+     ],
+     [
+      0.2875,
+      0.532
+     ]
+    ],
+    "evidence": {
+     "note": "Both wings carry the same muslin covering as the upper wing.",
+     "source": "Smithsonian National Air and Space Museum",
+     "url": "https://airandspace.si.edu/collection-objects/1903-wright-flyer/nasm_A19610048000"
+    }
+   },
+   {
+    "id": "sand",
+    "label": "Sand",
+    "swatch": "#cdb48a",
+    "hue": [
+     25,
+     50
+    ],
+    "polygon": [
+     [
+      0,
+      0.472
+     ],
+     [
+      0.28,
+      0.468
+     ],
+     [
+      0.28,
+      0.548
+     ],
+     [
+      0.84,
+      0.548
+     ],
+     [
+      0.84,
+      0.46
+     ],
+     [
+      1,
+      0.456
+     ],
+     [
+      1,
+      1
+     ],
+     [
+      0,
+      1
+     ]
+    ],
+    "evidence": {
+     "note": "The flight site is preserved as a national memorial. Photographs of the same ground today show pale tan quartz sand.",
+     "source": "National Park Service, Wright Brothers National Memorial",
+     "url": "https://www.nps.gov/wrbr/index.htm"
+    }
+   }
+  ],
+  "unknown": [
+   {
+    "label": "Sky",
+    "note": "No record tells us the colour of the sky that morning. It stays as photographed.",
+    "polygon": [
+     [
+      0,
+      0
+     ],
+     [
+      1,
+      0
+     ],
+     [
+      1,
+      0.452
+     ],
+     [
+      0.84,
+      0.455
+     ],
+     [
+      0.84,
+      0.33
+     ],
+     [
+      0.28,
+      0.39
+     ],
+     [
+      0.28,
+      0.462
+     ],
+     [
+      0,
+      0.466
+     ]
+    ]
+   },
+   {
+    "label": "The man watching",
+    "note": "His clothing colour is not documented. It stays as photographed.",
+    "polygon": [
+     [
+      0.882,
+      0.44
+     ],
+     [
+      0.94,
+      0.44
+     ],
+     [
+      0.94,
+      0.595
+     ],
+     [
+      0.882,
+      0.595
+     ]
+    ]
+   }
+  ]
+ },
+ "details": [
+  {
+   "label": "Upper wing",
+   "at": [
+    0.55,
+    0.36
+   ]
+  },
+  {
+   "label": "Sand in the foreground",
+   "at": [
+    0.3,
+    0.8
+   ]
+  }
+ ],
+ "slip": {
+  "medium": "Glass-plate negative, yellowed modern print",
+  "copy": "Interpretive colour study requested.",
+  "clue": "Take the yellowing off before anything else. Fixing it later undoes your tone and shifts your tint."
+ },
+ "reveal": {
+  "caption": "On December 17, 1903, near Kitty Hawk, North Carolina, Orville Wright flew the Wright Flyer for 12 seconds and 120 feet: the first controlled, sustained flight of a powered, heavier-than-air machine. Wilbur runs alongside. John T. Daniels of the nearby lifesaving station took the photograph with the brothers’ camera.",
+  "credit": "John T. Daniels · Library of Congress, LC-DIG-ppprs-00626",
+  "rights": "No known restrictions on publication (public domain).",
+  "sourceUrl": "https://hdl.loc.gov/loc.pnp/ppprs.00626",
+  "readMoreUrl": "https://en.wikipedia.org/wiki/Wright_Flyer",
+  "readMoreLabel": "Read the record",
+  "alt": "The Wright Flyer, a white biplane, hovers a few feet over flat sand while Wilbur Wright watches from the right."
+ },
+ "lab": true,
+ "steps": [
+  "cast"
+ ]
+}
