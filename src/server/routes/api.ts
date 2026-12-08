@@ -19,6 +19,7 @@ import type {
 } from '../../shared/api';
 import { dateLine, findEntry, utcDay } from '../../shared/editions';
 import type { Draft, EditionStats, LineKind, PlayResult, StepResult, Streak } from '../../shared/types';
+import { CATALOG_ROWS } from '../../shared/catalog';
 import { editionFromPostData } from '../core/post';
 import { SEALED } from '../core/sealed';
 
@@ -64,6 +65,26 @@ const readPrefs = async (userId: string | undefined): Promise<Prefs> => {
  * Devvit has no account-deletion event, so expiry is how a deleted account's id leaves Redis.
  */
 const USER_TTL = 30 * 86_400;
+const userExpiry = () => new Date(Date.now() + USER_TTL * 1000);
+
+/**
+ * Records written before expiry was added have none. Redis here cannot list keys, so each player's
+ * own records are given one the next time that player opens a post: every edition's result and kept
+ * print, the streak, the settings and this post's comment marker. Once per player per 30 days.
+ */
+const backfillExpiry = async (userId: string, postId: string | undefined) => {
+  const first = await redis.set(`swept:${userId}`, '1', { nx: true, expiration: userExpiry() });
+  if (!first) return;
+  const keys = [
+    `streak:${userId}`,
+    `prefs:${userId}`,
+    ...(postId ? [`commented:${postId}:${userId}`] : []),
+    ...CATALOG_ROWS.flatMap(([id]) => [`result:${id}:${userId}`, `print:${id}:${userId}`]),
+  ];
+  for (let i = 0; i < keys.length; i += 100) {
+    await Promise.all(keys.slice(i, i + 100).map((k) => redis.expire(k, USER_TTL)));
+  }
+};
 
 /** A filed print is kept for this long, then Redis drops it. */
 const PRINT_TTL = 30 * 86_400;
@@ -121,6 +142,7 @@ api.get('/init', async (c) => {
   const { postId, userId, postData } = context;
   const { edition, playDay } = editionFromPostData(postData);
   try {
+    if (userId) await backfillExpiry(userId, postId);
     const [username, result, streak, stats, prefs, draft] = await Promise.all([
       reddit.getCurrentUsername(),
       userId ? readJson<PlayResult | null>(`result:${edition.id}:${userId}`, null) : Promise.resolve(null),
@@ -160,7 +182,7 @@ api.post('/result', async (c) => {
 
   const key = `result:${edition.id}:${userId}`;
   // First result wins; retries and second tabs get the stored one back.
-  const stored = await redis.set(key, JSON.stringify(result), { nx: true });
+  const stored = await redis.set(key, JSON.stringify(result), { nx: true, expiration: userExpiry() });
   if (!stored) {
     const [prior, streak, stats] = await Promise.all([
       readJson<PlayResult>(key, result),
@@ -171,7 +193,6 @@ api.post('/result', async (c) => {
   }
 
   await redis.del(`draft:${edition.id}:${userId}`);
-  await redis.expire(key, USER_TTL);
   const prev = await readJson<Streak>(`streak:${userId}`, EMPTY_STREAK);
   // Streaks count consecutive UTC days on which a daily post was filed.
   const today = playDay <= utcDay() ? playDay : utcDay();
@@ -179,7 +200,7 @@ api.post('/result', async (c) => {
   if (prev.lastDay !== today) {
     const current = prev.lastDay === yesterday(today) ? prev.current + 1 : 1;
     streak = { current, best: Math.max(prev.best, current), lastDay: today };
-    await redis.set(`streak:${userId}`, JSON.stringify(streak));
+    await redis.set(`streak:${userId}`, JSON.stringify(streak), { expiration: userExpiry() });
   }
   // an active player keeps their streak and settings: filing a print renews both
   await Promise.all([redis.expire(`streak:${userId}`, USER_TTL), redis.expire(`prefs:${userId}`, USER_TTL)]);
