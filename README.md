@@ -20,6 +20,8 @@ The final inspection re-scores the finished print and reports anything a later s
 
 ## Tools
 
+The tools lie on cloth rolls on the desk beside the print. Tap one to pick it up, and tap it again to put it down. Options for the tool in hand appear in a note at the bottom centre. The work order opens from a button and is hidden otherwise.
+
 | Tool | Fault | What you do |
 | --- | --- | --- |
 | Tweezers | Torn print | Drag the loose piece, pin one feature, swing until a second feature lines up. Seats magnetically when close. |
@@ -77,7 +79,7 @@ Local preview falls back to localStorage for results, streaks and stats. Useful 
 
 ### 3D assets
 
-The tools and desk props in `public/models/` are low-poly models made in Blender and exported as GLB. Tools are authored with the grip at the origin and the working tip at +Y, so the game can put the tip exactly under the pointer. In three.js they use toon materials, with a shadow-mapped sun and painted window light on the desk. All sound is synthesized with WebAudio at runtime; the game ships no audio files.
+The tools and desk props in `public/models/` are low-poly models made in Blender and exported as GLB. Every tool has a model, including the cotton glove (inspect), the step wedge (levels) and the colour gels (balance), because the models on the desk are the tool menu. Tools are authored with the grip at the origin and the working tip at +Y, so the game can put the tip exactly under the pointer. In three.js they use toon materials, with a shadow-mapped sun and painted window light on the desk. All sound is synthesized with WebAudio at runtime; the game ships no audio files.
 
 ## Credits and licences
 
