@@ -23,15 +23,8 @@ type SoundName =
   | 'star'
   | 'sparkle';
 
-const STORE_KEY = 'dayprint:sound';
-
 /** all: music and effects. sfx: effects only. off: silent. */
 export type SoundMode = 'all' | 'sfx' | 'off';
-
-const readMode = (): SoundMode => {
-  const v = localStorage.getItem(STORE_KEY);
-  return v === 'off' ? 'off' : v === 'sfx' ? 'sfx' : 'all';
-};
 
 const midi = (n: number) => 440 * Math.pow(2, (n - 69) / 12);
 
@@ -49,7 +42,7 @@ class Sound {
   private master: GainNode | null = null;
   private noise: AudioBuffer | null = null;
   private room: AudioBufferSourceNode | null = null;
-  mode: SoundMode = readMode();
+  mode: SoundMode = 'all';
   enabled = this.mode !== 'off';
   private musicBus: GainNode | null = null;
   private musicTimer = 0;
@@ -83,9 +76,13 @@ class Sound {
 
   /** Steps through music and effects, effects only, silent. */
   cycle(): SoundMode {
-    this.mode = this.mode === 'all' ? 'sfx' : this.mode === 'sfx' ? 'off' : 'all';
-    this.enabled = this.mode !== 'off';
-    localStorage.setItem(STORE_KEY, this.mode);
+    return this.setMode(this.mode === 'all' ? 'sfx' : this.mode === 'sfx' ? 'off' : 'all');
+  }
+
+  /** The caller remembers the mode between visits; this only applies it. */
+  setMode(mode: SoundMode): SoundMode {
+    this.mode = mode;
+    this.enabled = mode !== 'off';
     if (this.master && this.ctx) this.master.gain.setTargetAtTime(this.enabled ? 0.7 : 0, this.ctx.currentTime, 0.05);
     if (this.musicBus && this.ctx) this.musicBus.gain.setTargetAtTime(this.mode === 'all' ? 1 : 0, this.ctx.currentTime, 0.4);
     return this.mode;

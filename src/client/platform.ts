@@ -1,12 +1,14 @@
 import * as devvit from '@devvit/web/client';
-import type { CommentResponse, InitResponse, ResultResponse } from '../shared/api';
+import type { CommentResponse, InitResponse, Prefs, PrefsRequest, PrintResponse, ResultResponse } from '../shared/api';
 import { editionForDay, utcDay } from '../shared/editions';
 import type { EditionStats, PlayResult, Streak } from '../shared/types';
 
 /**
  * Thin wrapper over Devvit client effects and the server API.
- * When the page runs outside Reddit (local preview), it falls back to
- * localStorage so the whole loop stays testable in a plain browser.
+ * On Reddit everything a player keeps lives in Redis behind the server API:
+ * the webview's address changes with every app version, so browser storage
+ * there does not last. localStorage is used only by the local preview, so the
+ * whole loop stays testable in a plain browser.
  */
 
 export const onReddit = (): boolean => !!(globalThis as { devvit?: { context?: unknown } }).devvit?.context;
@@ -23,6 +25,27 @@ const local = {
   set(k: string, v: unknown) {
     localStorage.setItem(`dayprint:${k}`, JSON.stringify(v));
   },
+};
+
+/** The player's remembered settings, as last read from or sent to the server. */
+let prefs: Prefs = { intro: false, sound: null, practice: {} };
+
+const localPrefs = (): Prefs => ({
+  intro: local.get('intro', false),
+  sound: local.get<Prefs['sound']>('sound', null),
+  practice: local.get<Record<string, number>>('practice', {}),
+});
+
+const savePrefs = (change: PrefsRequest) => {
+  if (!onReddit()) {
+    local.set('intro', prefs.intro);
+    local.set('sound', prefs.sound);
+    local.set('practice', prefs.practice);
+    return;
+  }
+  void fetch('/api/prefs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(change) }).catch(() => {
+    /* the setting still holds for this visit */
+  });
 };
 
 const emptyStats = (): EditionStats => ({ plays: 0, average: 0, distribution: [0, 0, 0, 0] });
@@ -48,8 +71,11 @@ export const api = {
     try {
       const r = await fetch('/api/init');
       if (!r.ok) throw new Error(String(r.status));
-      return (await r.json()) as InitResponse;
+      const init = (await r.json()) as InitResponse;
+      prefs = init.prefs;
+      return init;
     } catch {
+      prefs = localPrefs();
       const params = new URLSearchParams(location.search);
       const day = params.get('day') ?? utcDay();
       const editionId = params.get('edition') ?? editionForDay(day).id;
@@ -62,6 +88,7 @@ export const api = {
         result: local.get<PlayResult | null>(`result:${editionId}`, null),
         streak: local.get<Streak>('streak', { current: 0, best: 0, lastDay: null }),
         stats: local.get<EditionStats>(`stats:${editionId}`, emptyStats()),
+        prefs,
       };
     }
   },
@@ -112,8 +139,8 @@ export const api = {
 };
 
 /**
- * The player's finished daily print, kept on this device so the result screen can show
- * their own work when they come back. Only the latest one is kept.
+ * The player's finished daily print, kept so the result screen can show their own
+ * work when they come back. On Reddit it is stored with their result.
  */
 export const keptPrint = {
   save(editionId: string, canvas: HTMLCanvasElement) {
@@ -122,26 +149,35 @@ export const keptPrint = {
       const c = document.createElement('canvas');
       c.width = Math.round(canvas.width * k);
       c.height = Math.round(canvas.height * k);
-      c.getContext('2d')!.drawImage(canvas, 0, 0, c.width, c.height);
-      localStorage.setItem('dayprint:print', JSON.stringify({ editionId, url: c.toDataURL('image/jpeg', 0.82) }));
+      c.getContext('2d')?.drawImage(canvas, 0, 0, c.width, c.height);
+      const url = c.toDataURL('image/jpeg', 0.8);
+      if (onReddit()) {
+        void fetch('/api/print', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url }) }).catch(() => {
+          /* the result screen falls back to the print as it arrived */
+        });
+      } else local.set('print', { editionId, url });
     } catch {
       /* storage full or blocked: the result screen falls back to the print as it arrived */
     }
   },
   async load(editionId: string, like: HTMLCanvasElement): Promise<HTMLCanvasElement | null> {
     try {
-      const raw = localStorage.getItem('dayprint:print');
-      if (!raw) return null;
-      const kept: unknown = JSON.parse(raw);
-      if (typeof kept !== 'object' || kept === null || !('editionId' in kept) || !('url' in kept)) return null;
-      if (kept.editionId !== editionId || typeof kept.url !== 'string') return null;
+      let url: string | null = null;
+      if (onReddit()) {
+        const r = await fetch('/api/print');
+        if (r.ok) url = ((await r.json()) as PrintResponse).url;
+      } else {
+        const kept = local.get<{ editionId: string; url: string } | null>('print', null);
+        if (kept?.editionId === editionId) url = kept.url;
+      }
+      if (!url) return null;
       const img = new Image();
-      img.src = kept.url;
+      img.src = url;
       await img.decode();
       const c = document.createElement('canvas');
       c.width = like.width;
       c.height = like.height;
-      c.getContext('2d')!.drawImage(img, 0, 0, c.width, c.height);
+      c.getContext('2d')?.drawImage(img, 0, 0, c.width, c.height);
       return c;
     } catch {
       return null;
@@ -151,18 +187,28 @@ export const keptPrint = {
 
 export const practice = {
   history(): Record<string, number> {
-    return local.get<Record<string, number>>('practice', {});
+    return prefs.practice;
   },
   record(editionId: string, grade: number) {
-    const h = practice.history();
-    h[editionId] = Math.max(h[editionId] ?? 0, grade);
-    local.set('practice', h);
+    prefs.practice = { ...prefs.practice, [editionId]: Math.max(prefs.practice[editionId] ?? 0, grade) };
+    savePrefs({ practice: { editionId, grade } });
   },
   seenIntro(): boolean {
-    return local.get('intro', false);
+    return prefs.intro;
   },
   markIntro() {
-    local.set('intro', true);
+    if (prefs.intro) return;
+    prefs.intro = true;
+    savePrefs({ intro: true });
+  },
+};
+
+/** The sound mode the player last chose, or null when they never chose one. */
+export const soundPref = {
+  get: (): Prefs['sound'] => prefs.sound,
+  set(mode: NonNullable<Prefs['sound']>) {
+    prefs.sound = mode;
+    savePrefs({ sound: mode });
   },
 };
 
