@@ -573,7 +573,7 @@ export class Bench {
     x.fillText('THE DAYPRINT ARCHIVE', sx + fs, sy + fs * 2.2);
     x.font = `${Math.round(fs * 0.8)}px "Special Elite", monospace`;
     x.fillStyle = '#6b6570';
-    x.fillText(`ACCESSION ${ed.id.toUpperCase()}`, sx + fs, sy + fs * 3.4);
+    x.fillText(ed.lab ? `PRACTICE SHEET ${ed.id.toUpperCase()}` : `RECEIVED ${ed.eventDate.slice(5)} · YEAR UNKNOWN`, sx + fs, sy + fs * 3.4);
     const lines = [
       ['Medium', ed.slip.medium],
       ['Copy', ed.slip.copy],

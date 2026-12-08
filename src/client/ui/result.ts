@@ -1,11 +1,13 @@
-import { formatEventDate } from '../../shared/editions';
-import type { Edition, EditionStats, PlayResult, StepKind, Streak } from '../../shared/types';
+import { formatEventDate, formatMonthDay } from '../../shared/editions';
+import type { Edition, EditionStats, LineKind, PlayResult, Streak } from '../../shared/types';
 import { sound } from '../audio';
 import { gradeLabel } from '../engine/score';
 import { api, onReddit, openExternal, share, toast } from '../platform';
 import { h, ICONS, starRow } from './dom';
 
-const STEP_SHORT: Record<StepKind, string> = {
+const STEP_SHORT: Record<LineKind, string> = {
+  diagnose: 'Work order',
+  date: 'Dating',
   tear: 'Rejoin',
   dust: 'Dust',
   heal: 'Retouch',
@@ -33,7 +35,8 @@ const starText = (n: number) => '★'.repeat(Math.round(n)) + '☆'.repeat(3 - M
 
 export const shareText = (ed: Edition, r: PlayResult) =>
   [
-    `The Dayprint Archive · ${formatEventDate(ed.eventDate)}`,
+    // no year and no title: other players have not dated it yet
+    `The Dayprint Archive · ${formatMonthDay(ed.eventDate)}`,
     r.steps.map((s) => `${STEP_SHORT[s.kind]} ${starText(s.stars)}`).join(' · '),
     `${gradeLabel(r.grade)} (${r.grade.toFixed(1)}/3)`,
   ].join('\n');

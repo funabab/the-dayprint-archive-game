@@ -1,4 +1,4 @@
-import { EDITIONS, findEdition, formatEventDate } from '../shared/editions';
+import { EDITIONS, findEdition, formatEventDate, formatMonthDay, UNIDENTIFIED } from '../shared/editions';
 import { drawFleck, loadImage } from './engine/damage';
 import { gradeLabel } from './engine/score';
 import { ctx2d } from './engine/raster';
@@ -10,10 +10,12 @@ const $ = (id: string) => document.getElementById(id)!;
 const boot = async () => {
   const init = await api.init();
   const ed = findEdition(init.editionId) ?? EDITIONS[0]!;
-  $('date').textContent = formatEventDate(ed.eventDate);
+  // the year and the subject stay hidden until the player has filed the print
+  const known = !!init.result;
+  $('date').textContent = known ? formatEventDate(ed.eventDate) : `${formatMonthDay(ed.eventDate)}, year unknown`;
   $('origin').textContent = ed.origin;
-  $('accno').textContent = ed.eventDate.replaceAll('-', '');
-  $('dispatch').textContent = ed.dispatch.split(' · ').slice(1).join(' · ') || ed.dispatch;
+  $('accno').textContent = ed.eventDate.slice(5).replace('-', '');
+  $('dispatch').textContent = known ? ed.title : UNIDENTIFIED;
   $('invite').textContent = ed.invitation;
 
   const go = $('go') as HTMLButtonElement;
