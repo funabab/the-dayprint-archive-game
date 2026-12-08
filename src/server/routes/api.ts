@@ -1,6 +1,18 @@
 import { Hono } from 'hono';
 import { context, reddit, redis } from '@devvit/web/server';
-import type { CommentRequest, CommentResponse, ErrorResponse, InitResponse, ResultRequest, ResultResponse } from '../../shared/api';
+import type {
+  CommentRequest,
+  CommentResponse,
+  ErrorResponse,
+  InitResponse,
+  Prefs,
+  PrefsRequest,
+  PrefsResponse,
+  PrintRequest,
+  PrintResponse,
+  ResultRequest,
+  ResultResponse,
+} from '../../shared/api';
 import { findEdition, utcDay } from '../../shared/editions';
 import type { EditionStats, LineKind, PlayResult, Streak } from '../../shared/types';
 import { editionFromPostData } from '../core/post';
@@ -30,6 +42,22 @@ const readStats = async (editionId: string): Promise<EditionStats> => {
   };
 };
 
+const EMPTY_PREFS: Prefs = { intro: false, sound: null, practice: {} };
+
+/** One hash per player: `intro`, `sound`, and a `p:<editionId>` field for each practice best. */
+const readPrefs = async (userId: string | undefined): Promise<Prefs> => {
+  if (!userId) return EMPTY_PREFS;
+  const h = await redis.hGetAll(`prefs:${userId}`);
+  const practice: Record<string, number> = {};
+  for (const [k, v] of Object.entries(h)) if (k.startsWith('p:') && Number.isFinite(Number(v))) practice[k.slice(2)] = Number(v);
+  const s = h.sound;
+  return { intro: h.intro === '1', sound: s === 'all' || s === 'sfx' || s === 'off' ? s : null, practice };
+};
+
+/** A filed print is kept for this long, then Redis drops it. */
+const PRINT_TTL = 60 * 86_400;
+const PRINT_MAX = 400_000;
+
 const yesterday = (day: string) => utcDay(new Date(Date.parse(`${day}T00:00:00Z`) - 86_400_000));
 
 /** Validates the client-reported result shape and clamps every number. */
@@ -58,11 +86,12 @@ api.get('/init', async (c) => {
   const { postId, userId, postData } = context;
   const { edition, playDay } = editionFromPostData(postData);
   try {
-    const [username, result, streak, stats] = await Promise.all([
+    const [username, result, streak, stats, prefs] = await Promise.all([
       reddit.getCurrentUsername(),
       userId ? readJson<PlayResult | null>(`result:${edition.id}:${userId}`, null) : Promise.resolve(null),
       userId ? readJson<Streak>(`streak:${userId}`, EMPTY_STREAK) : Promise.resolve(EMPTY_STREAK),
       readStats(edition.id),
+      readPrefs(userId),
     ]);
     return c.json<InitResponse>({
       type: 'init',
@@ -73,6 +102,7 @@ api.get('/init', async (c) => {
       result,
       streak,
       stats,
+      prefs,
     });
   } catch (error) {
     console.error('init failed', error);
@@ -116,6 +146,48 @@ api.post('/result', async (c) => {
   ]);
   const stats = await readStats(edition.id);
   return c.json<ResultResponse>({ type: 'result', accepted: true, result, streak, stats });
+});
+
+api.post('/prefs', async (c) => {
+  const { userId } = context;
+  if (!userId) return c.json<ErrorResponse>({ status: 'error', message: 'Log in to save settings.' }, 401);
+  const body = await c.req.json<PrefsRequest>();
+  const key = `prefs:${userId}`;
+  const fields: Record<string, string> = {};
+  if (body.intro === true) fields.intro = '1';
+  if (body.sound === 'all' || body.sound === 'sfx' || body.sound === 'off') fields.sound = body.sound;
+  const ed = findEdition(body.practice?.editionId);
+  const grade = Number(body.practice?.grade);
+  if (ed && Number.isFinite(grade)) {
+    const field = `p:${ed.id}`;
+    const best = Number((await redis.hGet(key, field)) ?? 0);
+    fields[field] = String(Math.max(best, Math.max(0, Math.min(3, Math.round(grade * 10) / 10))));
+  }
+  if (Object.keys(fields).length) await redis.hSet(key, fields);
+  return c.json<PrefsResponse>({ type: 'prefs', prefs: await readPrefs(userId) });
+});
+
+api.get('/print', async (c) => {
+  const { userId, postData } = context;
+  const { edition } = editionFromPostData(postData);
+  const url = userId ? await redis.get(`print:${edition.id}:${userId}`) : null;
+  return c.json<PrintResponse>({ type: 'print', url: url ?? null });
+});
+
+api.post('/print', async (c) => {
+  const { userId, postData } = context;
+  if (!userId) return c.json<ErrorResponse>({ status: 'error', message: 'Log in to keep a print.' }, 401);
+  const { url } = await c.req.json<PrintRequest>();
+  if (typeof url !== 'string' || !url.startsWith('data:image/jpeg;base64,') || url.length > PRINT_MAX) {
+    return c.json<ErrorResponse>({ status: 'error', message: 'Bad print.' }, 400);
+  }
+  const { edition } = editionFromPostData(postData);
+  const key = `print:${edition.id}:${userId}`;
+  // only a player who has filed this print keeps a copy of it, and the first copy stays
+  if (!(await redis.get(`result:${edition.id}:${userId}`))) return c.json<ErrorResponse>({ status: 'error', message: 'File the print first.' }, 409);
+  const stored = await redis.set(key, url, { nx: true });
+  if (stored) await redis.expire(key, PRINT_TTL);
+  return c.json<PrintResponse>({ type: 'print', url: stored ? url : ((await redis.get(key)) ?? null) });
 });
 
 api.post('/comment', async (c) => {
