@@ -11,26 +11,19 @@
     <title>The Dayprint Archive</title>
   </head>
   <body>
-    <main class="card" id="card">
-      <header class="strip">
-        <div class="brand">The Dayprint Archive</div>
-        <div class="meta"><span id="date"></span><span class="dot">·</span><span id="origin"></span></div>
+    <main class="card" id="card" data-style="plain">
+      <header class="top">
+        <span class="brand">The Dayprint Archive</span>
+        <span class="pill" id="date"></span>
       </header>
-      <button class="stage" id="stage" aria-describedby="invite">
-        <span class="mat"></span>
-        <span class="print" id="print"><canvas id="preview"></canvas></span>
-        <span class="sleeve" aria-hidden="true"><span class="sleeve-label">No. <span id="accno"></span></span></span>
-        <span class="rake" aria-hidden="true"></span>
-      </button>
+      <h1 class="head" id="head"></h1>
+      <div class="stage" id="stage">
+        <canvas id="preview"></canvas>
+        <div class="swatches" id="swatches" hidden></div>
+      </div>
       <footer class="foot">
-        <div class="invite">
-          <span class="dispatch" id="dispatch"></span>
-          <strong id="invite"></strong>
-        </div>
-        <div class="actions">
-          <span class="streak" id="streak" hidden></span>
-          <button class="go" id="go">Play</button>
-        </div>
+        <span class="streak" id="streak" hidden></span>
+        <button class="go" id="go">Play</button>
       </footer>
     </main>
     <script type="module" src="splash.ts"></script>

@@ -16,214 +16,207 @@ button {
   cursor: pointer;
 }
 button:focus-visible {
-  outline: 3px solid var(--gold);
-  outline-offset: 2px;
+  outline: 3px solid var(--fg);
+  outline-offset: 3px;
 }
+
+/* A poster: one flat colour, one headline, the day's print, one button. The colours and the way
+   the print is shown change with the print's main fault. */
 .card {
-  position: relative;
+  --bg: #cfe6d8;
+  --fg: #1f3b2c;
+  --btn: #1f3b2c;
+  --btn-fg: #fff;
+  --paper-shadow: rgba(20, 40, 30, 0.28);
   height: 100vh;
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr) auto;
-  grid-template-columns: minmax(0, 1fr);
-  background:
-    linear-gradient(115deg, rgba(255, 226, 170, 0.22) 0 30%, transparent 30% 34%, rgba(255, 226, 170, 0.14) 34% 52%, transparent 52%),
-    repeating-linear-gradient(180deg, rgba(74, 36, 20, 0.35) 0 3px, transparent 3px 58px),
-    linear-gradient(180deg, #c07a42, #a8632f);
-  color: #fff;
-  overflow: hidden;
-}
-.strip {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
   gap: 8px;
-  padding: 9px 14px 6px;
-  z-index: 2;
-  text-shadow: 0 2px 0 rgba(58, 24, 12, 0.85);
+  padding: 14px 16px 16px;
+  background: var(--bg);
+  color: var(--fg);
+  overflow: hidden;
+  cursor: pointer;
+}
+.card[data-style='tear'] {
+  --bg: #f7b928;
+  --fg: #2a1a10;
+  --btn: #fff6e0;
+  --btn-fg: #2a1a10;
+  --paper-shadow: rgba(90, 50, 0, 0.35);
+}
+.card[data-style='cast'] {
+  --bg: #ffd3df;
+  --fg: #0d4a4a;
+  --btn: #0f5c5c;
+  --btn-fg: #fff;
+  --paper-shadow: rgba(110, 30, 60, 0.25);
+}
+.card[data-style='colorize'] {
+  --bg: #1f4e8c;
+  --fg: #fff4dc;
+  --btn: #f7b928;
+  --btn-fg: #2a1a10;
+  --paper-shadow: rgba(5, 20, 50, 0.45);
+}
+.card[data-style='tone'] {
+  --bg: #2c2a33;
+  --fg: #f4ead8;
+  --btn: #e2533f;
+  --btn-fg: #fff;
+  --paper-shadow: rgba(0, 0, 0, 0.5);
+}
+
+.top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
 }
 .brand {
   font-family: var(--display);
-  font-size: 19px;
+  font-size: 15px;
+  letter-spacing: 0.02em;
   white-space: nowrap;
-  -webkit-text-stroke: 4px var(--line);
-  paint-order: stroke fill;
-  text-shadow: 0 3px 0 var(--line);
-  transform: rotate(-1.5deg);
 }
-.meta {
+.pill {
   min-width: 0;
-  white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  font-size: 15px;
+  white-space: nowrap;
+  padding: 3px 10px 2px;
+  border-radius: 99px;
+  font-family: var(--type);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--bg);
+  background: var(--fg);
 }
-.dot {
-  margin: 0 4px;
+.head {
+  margin: 0;
+  font-family: var(--display);
+  font-weight: 400;
+  font-size: clamp(27px, 8.6vw, 46px);
+  line-height: 1;
+  letter-spacing: -0.005em;
+  text-wrap: balance;
 }
+
 .stage {
   position: relative;
-  border: 0;
-  background: none;
-  padding: 0;
-  margin: 0 12px;
   min-height: 0;
   display: grid;
   place-items: center;
 }
-.mat {
-  position: absolute;
-  inset: 0 0 5px;
-  border: 3px solid var(--line);
-  border-radius: 10px;
-  background:
-    linear-gradient(rgba(200, 232, 252, 0.3) 1px, transparent 1px) 0 0 / 18px 18px,
-    linear-gradient(90deg, rgba(200, 232, 252, 0.3) 1px, transparent 1px) 0 0 / 18px 18px,
-    linear-gradient(135deg, #2b7fd2, #1f66b4);
-  box-shadow: 0 5px 0 var(--line);
-}
-.print {
-  position: relative;
-  display: block;
-  max-width: 88%;
-  max-height: calc(100% - 26px);
-  padding: 7px;
-  background: #fbf7ec;
-  box-shadow: 5px 7px 0 rgba(10, 30, 70, 0.4);
-  transform: rotate(-1.6deg) translateY(4px);
-  opacity: 0;
-  transition: opacity 0.4s, transform 0.5s cubic-bezier(0.2, 1.4, 0.4, 1);
-}
-.ready .print {
-  opacity: 1;
-  transform: rotate(-1.6deg);
-}
-.print canvas {
-  display: block;
-  max-width: 100%;
-  max-height: calc(100vh - 156px);
-  width: auto;
-  height: auto;
-}
-.sleeve {
-  position: absolute;
-  right: 6%;
-  bottom: 5px;
-  width: 38%;
-  height: 34%;
-  background: linear-gradient(160deg, #e3c48f, #cfa86c);
-  clip-path: polygon(0 18%, 100% 0, 100% 100%, 0 100%);
-  display: flex;
-  align-items: flex-end;
-  justify-content: flex-end;
-  padding: 8px;
-}
-.sleeve-label {
-  font-family: var(--type);
-  font-size: 10px;
-  color: var(--ink);
-  background: var(--paper);
-  padding: 3px 6px 1px;
-  transform: rotate(-2deg);
-}
-.rake {
+.stage canvas {
+  /* sized by the script to fit the stage, whatever the card's shape */
   position: absolute;
   inset: 0;
-  pointer-events: none;
-  background: linear-gradient(100deg, transparent 40%, rgba(255, 244, 210, 0.35) 50%, transparent 60%);
-  transform: translateX(-120%);
+  margin: auto;
+  display: block;
+  opacity: 0;
+  transform: translateY(10px) scale(0.97);
+  transition: opacity 0.35s, transform 0.5s cubic-bezier(0.2, 1.4, 0.4, 1);
 }
-.ready .rake {
-  animation: rake 0.9s 0.4s ease-out 1;
+.ready .stage canvas {
+  opacity: 1;
+  transform: none;
 }
-@keyframes rake {
-  to {
-    transform: translateX(120%);
-  }
+/* a framed picture with a before/after split */
+[data-style='cast'] .stage canvas,
+[data-style='tone'] .stage canvas {
+  border-radius: 14px;
+  box-shadow: 0 6px 0 var(--paper-shadow);
 }
+/* a single print lying on the poster */
+[data-style='plain'] .stage canvas,
+[data-style='colorize'] .stage canvas {
+  border: 7px solid #fbf7ec;
+  box-shadow: 6px 8px 0 var(--paper-shadow);
+  rotate: -2deg;
+}
+.swatches {
+  position: absolute;
+  left: 50%;
+  bottom: 2px;
+  translate: -50% 0;
+  display: flex;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 99px;
+  background: #fff4dc;
+  box-shadow: 0 4px 0 var(--paper-shadow);
+}
+.swatches[hidden] {
+  display: none;
+}
+.swatches i {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 2.5px solid #2a1a10;
+}
+.swatches i.unknown {
+  background: repeating-linear-gradient(45deg, #fff4dc 0 4px, #cbbfa6 4px 8px);
+}
+
 .foot {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: center;
   gap: 10px;
-  padding: 8px 14px 12px;
-  z-index: 2;
-  text-shadow: 0 2px 0 rgba(58, 24, 12, 0.85);
-}
-.invite {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-width: 0;
-}
-.dispatch {
-  font-size: 14px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.invite strong {
-  overflow: hidden;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  font-size: 20px;
-  font-weight: 400;
-  line-height: 1.05;
-}
-.actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex: none;
 }
 .streak {
-  font-size: 15px;
-  padding: 1px 9px;
-  color: var(--ink);
-  text-shadow: none;
-  background: var(--gold);
-  border: 2.5px solid var(--line);
-  border-radius: 9px;
-  transform: rotate(2deg);
+  font-family: var(--type);
+  font-size: 12px;
+  white-space: nowrap;
 }
 .go {
-  min-height: 46px;
-  padding: 0 16px;
-  margin-bottom: 4px;
-  border: 2.5px solid var(--line);
-  border-radius: 12px;
-  background: linear-gradient(180deg, #f47a62, var(--coral));
-  color: #fff;
+  flex: 1;
+  max-width: 360px;
+  min-height: 50px;
+  border: 3px solid var(--fg);
+  border-radius: 16px;
+  background: var(--btn);
+  color: var(--btn-fg);
   font-family: var(--display);
-  font-size: 18px;
-  text-shadow: 0 2px 0 var(--coral-dark);
-  box-shadow:
-    inset 0 0 0 2px rgba(255, 255, 255, 0.8),
-    0 4px 0 var(--line);
-  white-space: nowrap;
-  animation: nudge 1.8s ease-in-out infinite;
+  font-size: 23px;
+  letter-spacing: 0.02em;
+  box-shadow: 0 5px 0 var(--fg);
+  animation: nudge 2s ease-in-out infinite;
+}
+[data-style='colorize'] .go,
+[data-style='tone'] .go {
+  border-color: #17121a;
+  box-shadow: 0 5px 0 #17121a;
 }
 @keyframes nudge {
   50% {
-    transform: translateY(-3px) rotate(-1.5deg);
+    transform: translateY(-3px);
   }
 }
 .go:active {
   animation: none;
-  transform: translateY(4px);
-  box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.8);
+  transform: translateY(5px);
+  box-shadow: none;
 }
-@media (max-width: 330px) {
-  .streak {
-    display: none;
+@media (max-height: 360px) {
+  .card {
+    gap: 5px;
+    padding: 9px 12px 11px;
   }
-  .invite strong {
-    font-size: 17px;
+  .head {
+    font-size: clamp(20px, 6vw, 30px);
+  }
+  .go {
+    min-height: 40px;
+    font-size: 19px;
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .print,
-  .ready .rake {
+  .stage canvas,
+  .go {
     transition: none;
     animation: none;
   }
