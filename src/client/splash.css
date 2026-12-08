@@ -79,6 +79,16 @@ button:focus-visible {
   letter-spacing: 0.02em;
   white-space: nowrap;
 }
+/* what kind of image this is, under the game's name */
+.origin {
+  display: block;
+  margin-top: 1px;
+  font-family: var(--type);
+  font-size: 9.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  opacity: 0.75;
+}
 .pill {
   min-width: 0;
   overflow: hidden;
