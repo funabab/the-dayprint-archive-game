@@ -1,6 +1,6 @@
 import type { InitResponse } from '../shared/api';
-import { EDITIONS, findEdition, formatEventDate, LAB } from '../shared/editions';
-import type { Edition, PlayResult, StepKind, StepResult, Vec2 } from '../shared/types';
+import { EDITIONS, findEdition, formatEventDate, formatMonthDay, LAB, UNIDENTIFIED } from '../shared/editions';
+import type { Edition, PlayResult, StepKind, StepResult, StepSpec, Vec2 } from '../shared/types';
 import { sound } from './audio';
 import { loadImage } from './engine/damage';
 import { luma } from './engine/raster';
@@ -38,6 +38,19 @@ const STEP_TOOLS: Record<StepKind, ToolKey[]> = {
   cast: ['balance'],
   colorize: ['tint'],
 };
+
+/** Every fault a print can arrive with. The player decides which of them this print has. */
+const FAULTS: { kind: StepKind; name: string; tell: string }[] = [
+  { kind: 'tear', name: 'Torn print', tell: 'A piece has come away from the rest.' },
+  { kind: 'dust', name: 'Loose dust', tell: 'Flecks that throw a shadow when you tilt the print.' },
+  { kind: 'heal', name: 'Scratches', tell: 'Pale lines or specks in the emulsion itself.' },
+  { kind: 'tone', name: 'Faded tone', tell: 'The darkest parts are grey, not black.' },
+  { kind: 'cast', name: 'Colour cast', tell: 'The paper and the greys lean warm or cool.' },
+  { kind: 'colorize', name: 'Colour study', tell: 'Only when the slip on the back asks for one.' },
+];
+
+const YEAR_MIN = 1840;
+const YEAR_MAX = 2000;
 
 const STAMP_TITLE = ['Spoiled proof', 'Rough proof', 'Good proof', 'Clean proof'];
 
@@ -98,6 +111,11 @@ class Game {
   private tourAt = -1;
   private meterAt = 0;
   private finished = false;
+  /** The work order in force: the steps to treat, in the order the player signed for. Empty until they sign. */
+  private order: StepSpec[] = [];
+  /** The faults ticked on the draft work order, in the order they were ticked. */
+  private draft: StepKind[] = [];
+  private diagnosis: StepResult | null = null;
 
   async boot() {
     const faces = ['Patrick Hand', 'Lilita One', 'Special Elite'].map((f) => document.fonts?.load(`16px "${f}"`).catch(() => null));
@@ -149,6 +167,9 @@ class Game {
     this.cheered.clear();
     this.combo = 0;
     this.finished = false;
+    this.order = mode === 'lab' ? ed.steps : [];
+    this.draft = [];
+    this.diagnosis = null;
     this.tool = 'hand';
     this.pickingSource = false;
     this.tintRegion = 0;
@@ -172,8 +193,8 @@ class Game {
     });
     this.wb.refresh();
     this.bindPointers(this.bench.canvas);
-    this.ui.title.textContent = ed.title;
-    this.ui.date.textContent = mode === 'lab' ? 'Tool lab' : formatEventDate(ed.eventDate);
+    this.ui.title.textContent = mode === 'lab' ? ed.title : UNIDENTIFIED;
+    this.ui.date.textContent = mode === 'lab' ? 'Tool lab' : `${formatMonthDay(ed.eventDate)}, year unknown`;
     this.ui.origin.textContent = mode === 'daily' ? ed.origin : mode === 'practice' ? 'Practice copy' : 'Practice sheet';
     this.root.dataset.mode = mode;
     this.renderTray();
@@ -182,8 +203,13 @@ class Game {
     this.layout();
   }
 
+  /** The step the work order says comes next. */
+  private nextStep(): StepSpec | undefined {
+    return this.order.find((s) => !this.results.has(s.kind));
+  }
+
   private defaultTool(): ToolKey {
-    const next = this.ed.steps.find((s) => !this.results.has(s.kind));
+    const next = this.nextStep();
     return next ? STEP_TOOLS[next.kind][0]! : 'hand';
   }
 
@@ -220,7 +246,7 @@ class Game {
 
   private rackKeys(): ToolKey[] {
     const keys: ToolKey[] = ['hand', 'loupe'];
-    for (const s of this.ed.steps) for (const t of STEP_TOOLS[s.kind]) if (!keys.includes(t)) keys.push(t);
+    for (const s of this.order) for (const t of STEP_TOOLS[s.kind]) if (!keys.includes(t)) keys.push(t);
     return keys;
   }
 
@@ -232,30 +258,36 @@ class Game {
 
   private renderChecklist() {
     const active = TOOLS[this.tool].step;
-    const all = this.results.size === this.ed.steps.length;
+    const total = this.order.length;
+    const all = total > 0 && this.results.size === total;
+    const next = this.nextStep();
     this.ui.checklist.replaceChildren(h('div', { class: 'cl-paper' },
-      h('div', { class: 'cl-head' }, h('span', {}, 'Work order'), h('span', { class: `cl-count ${all ? 'all' : ''}` }, `${this.results.size}/${this.ed.steps.length}`)),
-      ...this.ed.steps.map((s, i) => {
-        const v = this.results.get(s.kind);
-        return h(
-          'button',
-          {
-            class: `cl-item ${active === s.kind ? 'on' : ''} ${v ? 'done' : ''}`,
-            onclick: () => {
-              sound.play('tap');
-              this.toggleList(false);
-              if (!v) this.selectTool(STEP_TOOLS[s.kind][0]!);
-            },
-          },
-          h('span', { class: 'cl-num' }, v ? '✓' : String(i + 1)),
-          h('span', { class: 'cl-label' }, s.label),
-          v ? starRow(v.stars, 3, 'stars small') : h('span', { class: 'cl-todo' }, 'to do'),
-        );
-      }),
+      h('div', { class: 'cl-head' }, h('span', {}, 'Work order'), total ? h('span', { class: `cl-count ${all ? 'all' : ''}` }, `${this.results.size}/${total}`) : null),
+      ...(total
+        ? this.order.map((s, i) => {
+            const v = this.results.get(s.kind);
+            return h(
+              'button',
+              {
+                class: `cl-item ${active === s.kind ? 'on' : ''} ${v ? 'done' : ''}`,
+                onclick: () => {
+                  sound.play('tap');
+                  this.toggleList(false);
+                  if (!v) this.takeTool(STEP_TOOLS[s.kind][0]!, true);
+                },
+              },
+              h('span', { class: 'cl-num' }, v ? '✓' : String(i + 1)),
+              h('span', { class: 'cl-label' }, s.label),
+              v ? starRow(v.stars, 3, 'stars small') : h('span', { class: 'cl-todo' }, s === next ? 'next' : 'later'),
+            );
+          })
+        : [
+            h('p', { class: 'cl-blank' }, 'Nothing written yet. Examine the print, then list its faults in the order you will treat them.'),
+            h('button', { class: 'btn primary', onclick: () => (sound.play('paper'), this.toggleList(false), this.openDiagnosis()) }, 'Write the work order'),
+          ]),
     ));
-    const done = this.results.size;
-    $('#btn-list').dataset.count = `${done}/${this.ed.steps.length}`;
-    $('#btn-list').classList.toggle('all', done === this.ed.steps.length);
+    $('#btn-list').dataset.count = total ? `${this.results.size}/${total}` : '?';
+    $('#btn-list').classList.toggle('all', all);
   }
 
   private selectTool(k: ToolKey) {
@@ -276,8 +308,9 @@ class Game {
     this.bench?.showSource(k === 'pen' ? this.sourceWorld() : null);
     this.bench?.setRackState(k, this.doneTools());
     this.ui.tip.hidden = true;
-    const step = TOOLS[k].step ? this.ed.steps.find((s) => s.kind === TOOLS[k].step) : null;
-    this.ui.hint.replaceChildren(h('span', { class: 'hint-tool' }, TOOLS[k].label), h('span', {}, step?.hint ?? TOOLS[k].tip));
+    const step = TOOLS[k].step ? this.order.find((s) => s.kind === TOOLS[k].step) : null;
+    const examine = !this.order.length && k === 'hand' ? 'Examine the print: tilt it, turn it over, magnify it. Then write the work order.' : null;
+    this.ui.hint.replaceChildren(h('span', { class: 'hint-tool' }, TOOLS[k].label), h('span', {}, step?.hint ?? examine ?? TOOLS[k].tip));
     this.renderPanel();
     this.renderChecklist();
     this.updateProof();
@@ -287,13 +320,24 @@ class Game {
   private updateProof() {
     const step = TOOLS[this.tool].step;
     const b = this.ui.proof;
-    const spec = step ? this.ed.steps.find((s) => s.kind === step) : null;
+    const main = b.querySelector('.proof-main')!;
+    const sub = b.querySelector('.proof-sub')!;
+    // before the work order is signed, the key opens it
+    if (!this.order.length) {
+      b.hidden = false;
+      b.disabled = false;
+      main.textContent = 'Work order';
+      sub.textContent = 'list the faults you found';
+      return;
+    }
+    main.textContent = 'Proof';
+    const spec = step ? this.order.find((s) => s.kind === step) : null;
     // the stamp is only on the bench while there is something to proof
     b.hidden = !step || !spec;
     if (!step || !spec) return;
     const done = this.results.has(step);
     b.disabled = done || !this.wb.touched.has(step);
-    b.querySelector('.proof-sub')!.textContent = done ? 'proofed' : spec.label.toLowerCase();
+    sub.textContent = done ? 'proofed' : spec.label.toLowerCase();
   }
 
   /* ================================================================ panels */
@@ -1101,15 +1145,22 @@ class Game {
   /* ================================================================ flip / keys */
 
   /** Pick a tool up off the roll; picking up the one in hand puts it back. */
-  private takeTool(k: ToolKey) {
+  private takeTool(k: ToolKey, keep = false) {
     const step = TOOLS[k].step;
     if (step && this.results.has(step)) {
       sound.play('tick');
       this.flash('That step is proofed. Its tool stays on the roll.');
       return;
     }
+    // the signed work order is binding: one step at a time, in its order
+    const next = this.nextStep();
+    if (step && next && step !== next.kind && this.mode !== 'lab') {
+      sound.play('tick');
+      this.flash(`Your work order has “${next.label}” first.`, 'warn');
+      return;
+    }
     sound.play('pick');
-    this.selectTool(k === this.tool ? 'hand' : k);
+    this.selectTool(k === this.tool && !keep ? 'hand' : k);
   }
 
   private hoverRoll(k: ToolKey | null) {
@@ -1175,6 +1226,11 @@ class Game {
   /* ================================================================ proofs */
 
   private proof() {
+    if (!this.order.length) {
+      sound.play('paper');
+      this.openDiagnosis();
+      return;
+    }
     const kind = TOOLS[this.tool].step;
     if (!kind || this.results.has(kind)) return;
     if (!this.wb.touched.has(kind)) {
@@ -1195,8 +1251,8 @@ class Game {
   }
 
   private showStamp(v: Verdict) {
-    const spec = this.ed.steps.find((s) => s.kind === v.kind)!;
-    const remaining = this.ed.steps.filter((s) => !this.results.has(s.kind)).length;
+    const spec = this.order.find((s) => s.kind === v.kind)!;
+    const remaining = this.order.filter((s) => !this.results.has(s.kind)).length;
     for (let i = 0; i < v.stars; i++) setTimeout(() => sound.play('star'), 330 + i * 250);
     setTimeout(() => sound.play(v.stars >= 3 ? 'good' : v.stars >= 2 ? 'meh' : 'bad'), 380 + v.stars * 250);
     if (v.stars >= 3) this.bench?.sparkle([this.wb.w / 2, this.wb.h / 2], 26, 1.3);
@@ -1210,21 +1266,133 @@ class Game {
         onclick: () => {
           sound.play('tap');
           this.ui.overlay.replaceChildren();
-          if (remaining === 0) void this.finish();
-          else this.selectTool(this.defaultTool());
+          if (remaining > 0) this.selectTool(this.defaultTool());
+          else if (this.mode === 'lab') void this.finish(null);
+          else this.askYear();
         },
-      }, remaining === 0 ? 'File the print' : 'Next step'),
+      }, remaining === 0 ? (this.mode === 'lab' ? 'File the print' : 'Date the print') : 'Next step'),
     );
     this.ui.overlay.replaceChildren(h('div', { class: 'scrim' }, card));
     (card.querySelector('button') as HTMLButtonElement).focus();
   }
 
-  private async finish() {
+  /* ================================================================ work order and dating */
+
+  /** The blank work order: the player ticks the faults they found, in the order they mean to treat them. */
+  private openDiagnosis() {
+    if (this.order.length) return;
+    const rows = h('div', { class: 'wo-rows' });
+    const sign = h('button', { class: 'btn primary', onclick: () => this.signOrder() }, 'Sign the order');
+    const paint = () => {
+      rows.replaceChildren(
+        ...FAULTS.map((f) => {
+          const at = this.draft.indexOf(f.kind);
+          return h(
+            'button',
+            {
+              class: `wo-row ${at >= 0 ? 'on' : ''}`,
+              'aria-pressed': String(at >= 0),
+              onclick: () => {
+                sound.play(at >= 0 ? 'tick' : 'tap');
+                if (at >= 0) this.draft.splice(at, 1);
+                else this.draft.push(f.kind);
+                paint();
+              },
+            },
+            h('span', { class: 'wo-num' }, at >= 0 ? String(at + 1) : ''),
+            h('span', { class: 'wo-text' }, h('strong', {}, f.name), h('span', {}, f.tell)),
+          );
+        }),
+      );
+      sign.disabled = this.draft.length === 0;
+    };
+    paint();
+    const card = h('div', { class: 'wo-card', role: 'dialog', 'aria-label': 'Write the work order' },
+      h('div', { class: 'kicker' }, 'Work order'),
+      h('h2', {}, 'What is wrong with it?'),
+      h('p', { class: 'wo-lead' }, 'Tick each fault you found, in the order you will treat it. A missed fault or a false one costs a star, and the order is binding.'),
+      rows,
+      h('div', { class: 'wo-actions' },
+        h('button', { class: 'btn ghost', onclick: () => (sound.play('tap'), this.ui.overlay.replaceChildren()) }, 'Look again'),
+        sign,
+      ),
+    );
+    this.ui.overlay.replaceChildren(h('div', { class: 'scrim' }, card));
+  }
+
+  /** Checks the draft against the print. Faults the player missed are added at the end; false ones are struck out. */
+  private signOrder() {
+    const real = this.ed.steps;
+    const picked = this.draft.flatMap((k) => real.filter((s) => s.kind === k));
+    const missed = real.filter((s) => !this.draft.includes(s.kind));
+    const wrong = FAULTS.filter((f) => this.draft.includes(f.kind) && !real.some((s) => s.kind === f.kind));
+    const stars = Math.max(0, 3 - missed.length - wrong.length);
+    const name = (k: StepKind) => FAULTS.find((f) => f.kind === k)!.name.toLowerCase();
+    const note =
+      stars === 3
+        ? 'Every fault found, and nothing listed that was not there.'
+        : [
+            missed.length ? `Missed: ${missed.map((s) => name(s.kind)).join(', ')}.` : '',
+            wrong.length ? `Not on this print: ${wrong.map((f) => f.name.toLowerCase()).join(', ')}.` : '',
+          ].filter(Boolean).join(' ');
+    this.diagnosis = { kind: 'diagnose', stars, note };
+    this.order = [...picked, ...missed];
+    sound.play('stamp');
+    for (let i = 0; i < stars; i++) setTimeout(() => sound.play('star'), 330 + i * 250);
+    const card = h('div', { class: 'stamp-card' },
+      h('div', { class: `stamp s${stars}` }, stars === 3 ? 'Sharp eye' : stars === 2 ? 'Close' : stars === 1 ? 'Look closer' : 'Misread'),
+      h('div', { class: 'stamp-step' }, 'Work order checked'),
+      starRow(stars, 3, 'stars big'),
+      h('ol', { class: 'wo-check' },
+        ...this.order.map((s) => h('li', { class: missed.includes(s) ? 'missed' : '' }, s.label, missed.includes(s) ? h('em', {}, 'you missed this') : null)),
+        ...wrong.map((f) => h('li', { class: 'wrong' }, h('s', {}, f.name), h('em', {}, 'not on this print'))),
+      ),
+      h('button', {
+        class: 'btn primary',
+        onclick: () => {
+          sound.play('tap');
+          this.ui.overlay.replaceChildren();
+          this.renderTray();
+          this.selectTool(this.defaultTool());
+        },
+      }, 'Start work'),
+    );
+    this.ui.overlay.replaceChildren(h('div', { class: 'scrim' }, card));
+    card.querySelector('button')?.focus();
+  }
+
+  /** The last question before filing: which year is this print from? */
+  private askYear() {
+    let year = Math.round((YEAR_MIN + YEAR_MAX) / 20) * 10;
+    const big = h('div', { class: 'yr-num' }, '????');
+    const file = h('button', { class: 'btn primary', disabled: true, onclick: () => (sound.play('stamp'), this.ui.overlay.replaceChildren(), void this.finish(year)) }, 'Date it and file');
+    const range = h('input', { type: 'range', min: String(YEAR_MIN), max: String(YEAR_MAX), value: String(year), 'aria-label': 'Year' });
+    const set = (y: number) => {
+      year = Math.max(YEAR_MIN, Math.min(YEAR_MAX, y));
+      range.value = String(year);
+      big.textContent = String(year);
+      file.disabled = false;
+    };
+    range.addEventListener('input', () => (sound.play('tick'), set(Number(range.value))));
+    const nudge = (d: number, label: string) => h('button', { class: 'btn ghost yr-nudge', 'aria-label': `${d > 0 ? 'Later' : 'Earlier'} by ${Math.abs(d)}`, onclick: () => (sound.play('tick'), set(year + d)) }, label);
+    const card = h('div', { class: 'intro-card yr-card', role: 'dialog', 'aria-label': 'Date the print' },
+      h('div', { class: 'kicker' }, `Received ${formatMonthDay(this.ed.eventDate)}, year unknown`),
+      h('h2', {}, 'Which year was it taken?'),
+      h('p', {}, 'You have had it under the loupe. Within a year is three stars, within five is two, within fifteen is one.'),
+      h('div', { class: 'yr-row' }, nudge(-10, '−10'), nudge(-1, '−1'), big, nudge(1, '+1'), nudge(10, '+10')),
+      range,
+      h('div', { class: 'yr-ends' }, h('span', {}, String(YEAR_MIN)), h('span', {}, String(YEAR_MAX))),
+      file,
+    );
+    this.ui.overlay.replaceChildren(h('div', { class: 'scrim' }, card));
+  }
+
+  private async finish(guessYear: number | null) {
     if (this.finished) return;
     this.finished = true;
     const wb = this.wb;
     const changes: string[] = [];
-    const steps: StepResult[] = this.ed.steps.map((s) => {
+    const treated: StepResult[] = this.order.map((s) => {
       const v = this.results.get(s.kind)!;
       let re: Verdict | null = null;
       if (s.kind === 'heal') re = scoreHeal(wb, wb.snapshot('heal'));
@@ -1235,8 +1403,20 @@ class Game {
       }
       return { kind: s.kind, stars: v.stars, note: v.note };
     });
+    const steps = [...(this.diagnosis ? [this.diagnosis] : []), ...treated];
+    if (guessYear !== null) {
+      const actual = Number(this.ed.eventDate.slice(0, 4));
+      const off = Math.abs(guessYear - actual);
+      steps.push({
+        kind: 'date',
+        stars: off <= 1 ? 3 : off <= 5 ? 2 : off <= 15 ? 1 : 0,
+        note: off === 0 ? `You said ${guessYear}. Exactly right.` : `You said ${guessYear}. It was ${actual}: ${off} year${off === 1 ? '' : 's'} out.`,
+      });
+    }
     const grade = gradeOf(steps);
-    const result: PlayResult = { editionId: this.ed.id, grade, steps, finishedAt: Date.now() };
+    const result: PlayResult = { editionId: this.ed.id, grade, steps, finishedAt: Date.now(), ...(guessYear !== null ? { guessYear } : {}) };
+    this.ui.title.textContent = this.ed.title;
+    this.ui.date.textContent = formatEventDate(this.ed.eventDate);
     const images = this.comparisonImages(true);
     let streak = null;
     let stats = null;
@@ -1323,7 +1503,7 @@ class Game {
 
   private showAccession() {
     const el = h('div', { class: 'accession', role: 'status' },
-      h('span', { class: 'acc-date' }, this.mode === 'lab' ? 'Tool lab' : this.ed.dispatch),
+      h('span', { class: 'acc-date' }, this.mode === 'lab' ? 'Tool lab' : `Received ${formatMonthDay(this.ed.eventDate)} · year unknown`),
       h('strong', {}, this.mode === 'lab' ? this.ed.title : this.ed.invitation),
     );
     $('#flashes').append(el);
@@ -1333,12 +1513,13 @@ class Game {
 
   private showIntro(fromHelp: boolean) {
     const card = h('div', { class: 'intro-card' },
-      h('div', { class: 'kicker' }, fromHelp ? 'How the bench works' : this.mode === 'lab' ? 'Tool lab' : this.ed.dispatch),
+      h('div', { class: 'kicker' }, fromHelp ? 'How the bench works' : this.mode === 'lab' ? 'Tool lab' : `Received ${formatMonthDay(this.ed.eventDate)} · year unknown`),
       h('h2', {}, fromHelp ? 'Restore the day’s print' : this.mode === 'lab' ? this.ed.title : this.ed.invitation),
       h('ol', { class: 'intro-steps' },
-        h('li', {}, h('strong', {}, 'Inspect. '), 'Tilt the print under the lamp, flip it to read the slip, and use the loupe.'),
-        h('li', {}, h('strong', {}, 'Treat. '), 'Each line of the work order has its own tool. Order matters: a careless sequence can undo good work.'),
-        h('li', {}, h('strong', {}, 'Proof. '), 'Each proof is graded out of three stars and is final. File the print to reveal its story.'),
+        h('li', {}, h('strong', {}, 'Examine. '), 'Nobody knows what this print is or what is wrong with it. Tilt it, turn it over, magnify it.'),
+        h('li', {}, h('strong', {}, 'Write the work order. '), 'List the faults you found, in the order you will treat them. A careless order can undo good work.'),
+        h('li', {}, h('strong', {}, 'Treat and proof. '), 'Each fault has its own tool. Each proof is graded out of three stars and is final.'),
+        h('li', {}, h('strong', {}, 'Date it. '), 'Say which year it is from, then file it to reveal its story.'),
       ),
       h('p', { class: 'muted' }, 'Pinch or scroll to zoom. Damage on the working copy is simulated: the original is safe.'),
       h('button', {
@@ -1377,12 +1558,12 @@ class Game {
       {
         at: rect(this.bench?.rackRect()),
         title: 'Tools',
-        text: 'Your tools lie on the roll. Tap one to pick it up, tap it again to put it down. The glove and the loupe only look.',
+        text: 'Your tools lie on the roll. Tap one to pick it up, tap it again to put it down. The glove and the loupe only look. The treatment tools are laid out once you sign the work order.',
       },
       { at: '#hint', title: 'In hand', text: 'What the tool you are holding does, and what to look for.' },
-      { at: '#btn-list', title: 'Work order', text: 'Opens the list of faults on this print. The order you work in matters.' },
+      { at: '#btn-list', title: 'Work order', text: 'It starts blank. You list the faults you find, in the order you will treat them, and that order is binding.' },
       { at: '.panel-wrap', title: 'Tool controls', text: 'Settings and progress for the tool in your hand.' },
-      { at: '#proof', title: 'Proof', text: 'When a step looks right, stamp it. Each proof is graded out of three stars and is final.' },
+      { at: '#proof', title: 'Work order, then proof', text: 'First this opens the work order for you to write. After that it is the proof stamp: when a step looks right, stamp it. Each proof is graded out of three stars and is final.' },
       { at: '#btn-flip', title: 'Flip', text: 'Turns the print over to read the slip on its back. A sideways swipe with the glove does the same.' },
       { at: '.top-actions', title: 'Help, sound, archive', text: 'Replay this tour, switch the music and sounds, or open past prints and the Tool lab.' },
     ];
@@ -1454,8 +1635,10 @@ class Game {
       const note = today
         ? this.init.result ? `Filed · ${gradeLabel(this.init.result.grade)}` : 'Today’s print'
         : score !== undefined ? `best ${score.toFixed(1)}` : 'not yet tried';
+      // a print keeps its name and year to itself until the player has filed or practised it
+      const known = mode === 'lab' || score !== undefined || (today && !!this.init.result);
       const el = h('article', { class: `folder t${i % 3} ${today ? 'today' : ''}` },
-        h('span', { class: 'folder-tab' }, mode === 'lab' ? `Lab ${i + 1}` : formatEventDate(ed.eventDate)),
+        h('span', { class: 'folder-tab' }, mode === 'lab' ? `Lab ${i + 1}` : known ? formatEventDate(ed.eventDate) : formatMonthDay(ed.eventDate)),
         h('div', { class: 'folder-body' },
           h('button', {
             class: 'folder-strip',
@@ -1469,7 +1652,7 @@ class Game {
               if (open) well.scrollTo({ top: Math.max(0, el.offsetTop - 40), behavior: 'smooth' });
             },
           },
-            h('strong', {}, ed.title),
+            h('strong', {}, known ? ed.title : UNIDENTIFIED),
             score !== undefined ? starRow(score, 3, 'stars small') : null,
             h('span', { class: 'folder-note' }, note),
           ),
@@ -1477,7 +1660,7 @@ class Game {
             h('div', { class: 'folder-photo' }, h('img', { src: ed.image.src, alt: '', loading: 'lazy' })),
             h('div', { class: 'folder-info' },
               h('span', { class: 'typed' }, mode === 'lab' ? 'Practice sheet' : ed.origin),
-              h('span', {}, ed.steps.map((s) => s.label).join(' · ')),
+              h('span', {}, known ? ed.steps.map((s) => s.label).join(' · ') : 'Not yet examined.'),
               h('button', {
                 class: 'btn primary',
                 onclick: () => {
