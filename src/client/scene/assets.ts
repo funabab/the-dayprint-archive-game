@@ -112,9 +112,9 @@ const stylize = (root: THREE.Object3D) => {
   return root;
 };
 
-export type ModelName = 'air_bulb' | 'soft_brush' | 'tweezers' | 'loupe' | 'retouch_pen' | 'tint_brush' | 'props';
+export type ModelName = 'air_bulb' | 'soft_brush' | 'tweezers' | 'loupe' | 'retouch_pen' | 'tint_brush' | 'glove' | 'step_wedge' | 'gels' | 'props';
 
-export const MODEL_NAMES: ModelName[] = ['air_bulb', 'soft_brush', 'tweezers', 'loupe', 'retouch_pen', 'tint_brush', 'props'];
+export const MODEL_NAMES: ModelName[] = ['air_bulb', 'soft_brush', 'tweezers', 'loupe', 'retouch_pen', 'tint_brush', 'glove', 'step_wedge', 'gels', 'props'];
 
 export const loadModels = async (base = ''): Promise<Record<ModelName, THREE.Object3D>> => {
   const loader = new GLTFLoader();
