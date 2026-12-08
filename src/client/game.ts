@@ -10,7 +10,7 @@ import { loadModels, type ModelName } from './scene/assets';
 import { Bench, type HeldTool, type Hit } from './scene/bench';
 import { $, h, ICONS, starRow } from './ui/dom';
 import { renderResult } from './ui/result';
-import { api, keptPrint, practice, toast } from './platform';
+import { api, keptPrint, practice, soundPref, toast } from './platform';
 import type * as THREE from 'three';
 
 type Mode = 'daily' | 'practice' | 'lab';
@@ -19,7 +19,7 @@ type ToolKey = 'hand' | 'loupe' | 'tweezers' | 'bulb' | 'brush' | 'pen' | 'level
 type ToolInfo = { label: string; step: StepKind | null; model: ModelName; held: HeldTool; tip: string };
 
 const TOOLS: Record<ToolKey, ToolInfo> = {
-  hand: { label: 'Inspect', step: null, model: 'glove', held: null, tip: 'Look the print over before you treat it. The slip on the back says what it is.' },
+  hand: { label: 'Inspect', step: null, model: 'glove', held: 'glove', tip: 'Look the print over before you treat it. The slip on the back says what it is.' },
   loupe: { label: 'Loupe', step: null, model: 'loupe', held: 'loupe', tip: 'Drag over the print to magnify it.' },
   tweezers: { label: 'Tweezers', step: 'tear', model: 'tweezers', held: 'tweezers', tip: 'Drag the loose piece. Tap a feature to pin it, then swing.' },
   bulb: { label: 'Air bulb', step: 'dust', model: 'air_bulb', held: 'bulb', tip: 'Squeeze near loose dust. Hold and drag to keep puffing.' },
@@ -122,6 +122,8 @@ class Game {
     const [init, models] = await Promise.all([api.init(), loadModels(''), ...faces]);
     this.init = init;
     this.models = models;
+    const remembered = soundPref.get();
+    if (remembered) sound.setMode(remembered);
     const soundIcon = () => {
       this.ui.sound.innerHTML = sound.mode === 'all' ? ICONS.music : sound.mode === 'sfx' ? ICONS.sound : ICONS.mute;
       this.ui.sound.setAttribute('aria-label', sound.mode === 'all' ? 'Sound: music and effects' : sound.mode === 'sfx' ? 'Sound: effects only' : 'Sound: off');
@@ -130,6 +132,7 @@ class Game {
     this.ui.sound.onclick = () => {
       sound.unlock();
       const mode = sound.cycle();
+      soundPref.set(mode);
       soundIcon();
       this.flash(mode === 'all' ? 'Music and sounds on' : mode === 'sfx' ? 'Sounds only, music off' : 'Sound off');
     };
@@ -741,6 +744,8 @@ class Game {
       case 'balance': {
         const t = this.bench.getTilt();
         this.gesture = { kind: 'tilt', x0: e.clientX, y0: e.clientY, tx: t.x, ty: t.y, t0: performance.now() };
+        // the gloved hand rests on the print while it tilts it
+        if (this.tool === 'hand' && hit) this.bench.aimTool(hit.world, true);
         break;
       }
       case 'loupe':
@@ -851,6 +856,7 @@ class Game {
         const dx = e.clientX - g.x0;
         const dy = e.clientY - g.y0;
         this.bench.setTilt(g.tx + dy * 0.18, g.ty + dx * 0.22);
+        if (this.tool === 'hand' && hit) this.bench.aimTool(hit.world, true);
         break;
       }
       case 'loupe':
