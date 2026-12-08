@@ -1412,6 +1412,9 @@ class Game {
       let re: Verdict | null = null;
       if (s.kind === 'heal') re = scoreHeal(wb, wb.snapshot('heal'));
       if (s.kind === 'colorize') re = scoreColorize(wb, wb.work);
+      // tone and colour are read again off the finished print, so the grade follows the picture
+      if (s.kind === 'tone') re = scoreTone(wb);
+      if (s.kind === 'cast') re = scoreCast(wb);
       if (re && re.stars < v.stars) {
         changes.push(`${s.label}: ${re.note} (−${v.stars - re.stars}★ after later steps)`);
         return { kind: s.kind, stars: re.stars, note: re.note };
