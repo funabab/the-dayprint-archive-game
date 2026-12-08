@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { context, reddit, redis } from '@devvit/web/server';
 import type { CommentRequest, CommentResponse, ErrorResponse, InitResponse, ResultRequest, ResultResponse } from '../../shared/api';
 import { findEdition, utcDay } from '../../shared/editions';
-import type { EditionStats, PlayResult, Streak } from '../../shared/types';
+import type { EditionStats, LineKind, PlayResult, Streak } from '../../shared/types';
 import { editionFromPostData } from '../core/post';
 
 export const api = new Hono();
@@ -36,16 +36,22 @@ const yesterday = (day: string) => utcDay(new Date(Date.parse(`${day}T00:00:00Z`
 const sanitize = (r: PlayResult, editionId: string): PlayResult | null => {
   const ed = findEdition(editionId);
   if (!ed || !r || r.editionId !== editionId || !Array.isArray(r.steps)) return null;
-  const steps = ed.steps.map((s) => {
-    const found = r.steps.find((x) => x && x.kind === s.kind);
-    return {
-      kind: s.kind,
-      stars: Math.max(0, Math.min(3, Math.round(Number(found?.stars ?? 0)))),
-      note: String(found?.note ?? '').slice(0, 240),
-    };
+  // the work order the player wrote, the treatment steps, then the year they dated it to
+  const kinds: LineKind[] = ['diagnose', ...ed.steps.map((s) => s.kind), 'date'];
+  const steps = kinds.flatMap((kind) => {
+    const found = r.steps.find((x) => x && x.kind === kind);
+    if (!found && (kind === 'diagnose' || kind === 'date')) return [];
+    return [
+      {
+        kind,
+        stars: Math.max(0, Math.min(3, Math.round(Number(found?.stars ?? 0)))),
+        note: String(found?.note ?? '').slice(0, 240),
+      },
+    ];
   });
   const grade = Math.round((steps.reduce((a, s) => a + s.stars, 0) / steps.length) * 10) / 10;
-  return { editionId, grade, steps, finishedAt: Date.now() };
+  const year = Math.round(Number(r.guessYear));
+  return { editionId, grade, steps, finishedAt: Date.now(), ...(year >= 1800 && year <= 2100 ? { guessYear: year } : {}) };
 };
 
 api.get('/init', async (c) => {

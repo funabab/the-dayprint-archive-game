@@ -1,15 +1,15 @@
 import { context, reddit, redis } from '@devvit/web/server';
-import { editionForDay, findEdition, formatEventDate, utcDay } from '../../shared/editions';
+import { editionForDay, findEdition, formatMonthDay, utcDay } from '../../shared/editions';
 import type { Edition } from '../../shared/types';
 
-export const postTitle = (ed: Edition) => `${formatEventDate(ed.eventDate)} · ${ed.invitation}`;
+export const postTitle = (ed: Edition) => `${formatMonthDay(ed.eventDate)}, year unknown · ${ed.invitation}`;
 
 /** Creates the interactive post for an edition. postData pins the edition so old posts never change. */
 export const createEditionPost = async (ed: Edition, day: string = utcDay()) => {
   const post = await reddit.submitCustomPost({
     title: postTitle(ed),
     postData: { editionId: ed.id, playDay: day },
-    textFallback: { text: `The Dayprint Archive: ${ed.dispatch}. ${ed.invitation}.` },
+    textFallback: { text: `The Dayprint Archive: an unidentified print from ${formatMonthDay(ed.eventDate)}. ${ed.invitation}.` },
   });
   return post;
 };
