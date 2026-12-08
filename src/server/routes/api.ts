@@ -196,10 +196,15 @@ api.post('/comment', async (c) => {
   const { text } = await c.req.json<CommentRequest>();
   const body = String(text ?? '').slice(0, 600).trim();
   if (!body) return c.json<CommentResponse>({ type: 'comment', ok: false, message: 'Nothing to post.' }, 400);
+  // one result comment per player per post, also after the game is reopened
+  const key = `commented:${postId}:${userId}`;
+  const claimed = await redis.set(key, '1', { nx: true });
+  if (!claimed) return c.json<CommentResponse>({ type: 'comment', ok: false, message: 'Already posted to the discussion' }, 409);
   try {
     await reddit.submitComment({ id: postId, text: body, runAs: 'USER' });
     return c.json<CommentResponse>({ type: 'comment', ok: true });
   } catch (error) {
+    await redis.del(key);
     console.error('comment failed', error);
     return c.json<CommentResponse>({ type: 'comment', ok: false, message: 'Reddit did not accept the comment.' }, 500);
   }
