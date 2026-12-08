@@ -19,7 +19,7 @@ Order has real consequences in the pixel pipeline, not a scripted rule. For exam
 - Healing from a dusty source copies the dust.
 - Correcting the cast after colourizing shifts the tint.
 
-The final inspection re-scores the finished print and reports anything a later step spoiled.
+Every step is graded on the print as it looks, not on a formula, and the final inspection grades retouching, tone, colour balance and colour study again on the finished print. An order that spoils the picture loses stars; any order that reaches the same picture keeps them. The order itself is never graded by rule.
 
 ## Tools
 
