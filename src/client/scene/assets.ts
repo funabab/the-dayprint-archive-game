@@ -112,9 +112,9 @@ const stylize = (root: THREE.Object3D) => {
   return root;
 };
 
-export type ModelName = 'air_bulb' | 'soft_brush' | 'tweezers' | 'loupe' | 'retouch_pen' | 'tint_brush' | 'glove' | 'step_wedge' | 'gels' | 'props';
+export type ModelName = 'air_bulb' | 'soft_brush' | 'tweezers' | 'loupe' | 'retouch_pen' | 'tint_brush' | 'glove' | 'step_wedge' | 'colour_dial' | 'props';
 
-export const MODEL_NAMES: ModelName[] = ['air_bulb', 'soft_brush', 'tweezers', 'loupe', 'retouch_pen', 'tint_brush', 'glove', 'step_wedge', 'gels', 'props'];
+export const MODEL_NAMES: ModelName[] = ['air_bulb', 'soft_brush', 'tweezers', 'loupe', 'retouch_pen', 'tint_brush', 'glove', 'step_wedge', 'colour_dial', 'props'];
 
 export const loadModels = async (base = ''): Promise<Record<ModelName, THREE.Object3D>> => {
   const loader = new GLTFLoader();
@@ -325,6 +325,29 @@ export const blobTexture = (inner = 0.15) => {
 };
 
 /** Four-point sparkle. */
+/** A shaft of light: bright where it enters at the top, fading out along its length, soft at the sides. */
+export const rayTexture = () => {
+  const c = document.createElement('canvas');
+  c.width = 64;
+  c.height = 256;
+  const x = c.getContext('2d')!;
+  const across = x.createLinearGradient(0, 0, 64, 0);
+  across.addColorStop(0, 'rgba(255,255,255,0)');
+  across.addColorStop(0.35, 'rgba(255,255,255,1)');
+  across.addColorStop(0.65, 'rgba(255,255,255,1)');
+  across.addColorStop(1, 'rgba(255,255,255,0)');
+  x.fillStyle = across;
+  x.fillRect(0, 0, 64, 256);
+  x.globalCompositeOperation = 'destination-in';
+  const along = x.createLinearGradient(0, 0, 0, 256);
+  along.addColorStop(0, 'rgba(0,0,0,1)');
+  along.addColorStop(0.55, 'rgba(0,0,0,0.55)');
+  along.addColorStop(1, 'rgba(0,0,0,0)');
+  x.fillStyle = along;
+  x.fillRect(0, 0, 64, 256);
+  return canvasTex(c);
+};
+
 export const sparkTexture = () => {
   const c = document.createElement('canvas');
   c.width = c.height = 64;
