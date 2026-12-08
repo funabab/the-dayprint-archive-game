@@ -19,7 +19,7 @@ type ToolKey = 'hand' | 'loupe' | 'tweezers' | 'bulb' | 'brush' | 'pen' | 'level
 type ToolInfo = { label: string; step: StepKind | null; model: ModelName; held: HeldTool; tip: string };
 
 const TOOLS: Record<ToolKey, ToolInfo> = {
-  hand: { label: 'Inspect', step: null, model: 'glove', held: 'glove', tip: 'Look the print over before you treat it. The slip on the back says what it is.' },
+  hand: { label: 'Inspect', step: null, model: 'glove', held: 'glove', tip: 'Look the print over before you treat it. Tap the note pinned to it.' },
   loupe: { label: 'Loupe', step: null, model: 'loupe', held: 'loupe', tip: 'Drag over the print to magnify it.' },
   tweezers: { label: 'Tweezers', step: 'tear', model: 'tweezers', held: 'tweezers', tip: 'Drag the loose piece. Tap a feature to pin it, then swing.' },
   bulb: { label: 'Air bulb', step: 'dust', model: 'air_bulb', held: 'bulb', tip: 'Squeeze near loose dust. Hold and drag to keep puffing.' },
@@ -46,7 +46,7 @@ const FAULTS: { kind: StepKind; name: string; tell: string }[] = [
   { kind: 'heal', name: 'Scratches', tell: 'Pale lines or specks in the emulsion itself.' },
   { kind: 'tone', name: 'Faded tone', tell: 'The darkest parts are grey, not black.' },
   { kind: 'cast', name: 'Colour cast', tell: 'The paper and the greys lean warm or cool.' },
-  { kind: 'colorize', name: 'Colour study', tell: 'Only when the slip on the back asks for one.' },
+  { kind: 'colorize', name: 'Colour study', tell: 'Only when the note asks for one.' },
 ];
 
 const YEAR_MIN = 1840;
@@ -97,6 +97,7 @@ class Game {
   private tintRegion = 0;
   private tintErase = false;
   private raked = false;
+  private noteRead = false;
   private pickingSource = false;
   private sourceFrag: 0 | 1 = 0;
   private lastHover: Hit | null = null;
@@ -139,7 +140,6 @@ class Game {
     $('#btn-archive').onclick = () => (sound.unlock(), sound.play('tap'), this.openArchive());
     $('#btn-help').onclick = () => (sound.unlock(), sound.play('tap'), this.showIntro(true));
     $('#btn-fit').onclick = () => this.bench?.setZoom(1);
-    $('#btn-flip').onclick = () => this.flip();
     $('#btn-list').onclick = () => (sound.play('paper'), this.toggleList());
     this.ui.proof.onclick = () => this.proof();
     window.addEventListener('pointerdown', () => sound.unlock(), { capture: true });
@@ -185,6 +185,7 @@ class Game {
     this.bench = new Bench(this.stage, this.wb, this.models);
     this.bench.onFrame = () => {
       this.positionLens();
+      this.positionNote();
       $('#btn-fit').hidden = (this.bench?.getZoom() ?? 1) < 1.02;
     };
     this.wb.on((e) => {
@@ -312,7 +313,7 @@ class Game {
     this.bench?.setRackState(k, this.doneTools());
     this.ui.tip.hidden = true;
     const step = TOOLS[k].step ? this.order.find((s) => s.kind === TOOLS[k].step) : null;
-    const examine = !this.order.length && k === 'hand' ? 'Examine the print: tilt it, turn it over, magnify it. Then write the work order.' : null;
+    const examine = !this.order.length && k === 'hand' ? 'Examine the print: tilt it, magnify it, read its note. Then write the work order.' : null;
     this.ui.hint.replaceChildren(h('span', { class: 'hint-tool' }, TOOLS[k].label), h('span', {}, step?.hint ?? examine ?? TOOLS[k].tip));
     this.renderPanel();
     this.renderChecklist();
@@ -394,7 +395,6 @@ class Game {
       case 'hand':
         p.replaceChildren(
           this.how(ICONS.drag, 'Drag', 'to tilt'),
-          this.how(ICONS.swipe, 'Swipe', 'to flip'),
           this.how(ICONS.pinch, 'Pinch or scroll', 'to zoom'),
         );
         break;
@@ -717,6 +717,10 @@ class Game {
 
   private onDown(e: PointerEvent) {
     if (!this.bench || this.finished) return;
+    if (!this.pointers.size && this.bench.noteAt(e.clientX, e.clientY)) {
+      this.openNote();
+      return;
+    }
     const canvas = this.bench.canvas;
     try {
       canvas.setPointerCapture(e.pointerId);
@@ -746,7 +750,7 @@ class Game {
         const t = this.bench.getTilt();
         this.gesture = { kind: 'tilt', x0: e.clientX, y0: e.clientY, tx: t.x, ty: t.y, t0: performance.now() };
         // the gloved hand rests on the print while it tilts it
-        if (this.tool === 'hand') this.bench.aimTool(hit?.world ?? this.bench.pickBack(e.clientX, e.clientY), true);
+        if (this.tool === 'hand') this.bench.aimTool(hit?.world ?? null, true);
         break;
       }
       case 'loupe':
@@ -840,10 +844,10 @@ class Game {
       this.lastHover = hit;
       this.hoverRoll(hit || e.pointerType !== 'mouse' ? null : (this.bench.rackAt(e.clientX, e.clientY) as ToolKey | null));
       const held = TOOLS[this.tool].held;
-      // the glove also rests on the back of a turned-over print
-      const back = this.tool === 'hand' && !hit ? this.bench.pickBack(e.clientX, e.clientY) : null;
-      if (back) {
-        this.bench.aimTool(back, false);
+      if (this.bench.noteAt(e.clientX, e.clientY)) {
+        // the glove reaches for the tag
+        this.bench.canvas.style.cursor = 'pointer';
+        this.bench.aimTool(this.bench.pickPlane(e.clientX, e.clientY), false);
         this.bench.showCursor(null);
       } else if (held && hit) {
         this.bench.aimTool(hit.world, false);
@@ -863,8 +867,7 @@ class Game {
         const dy = e.clientY - g.y0;
         this.bench.setTilt(g.tx + dy * 0.18, g.ty + dx * 0.22);
         if (this.tool === 'hand') {
-          const at = hit?.world ?? this.bench.pickBack(e.clientX, e.clientY);
-          if (at) this.bench.aimTool(at, true);
+          if (hit) this.bench.aimTool(hit.world, true);
         }
         break;
       }
@@ -967,12 +970,8 @@ class Game {
     const wb = this.wb;
     switch (g.kind) {
       case 'tilt': {
-        // let go and the print settles flat again; a quick sideways swipe turns it over that way
+        // let go and the print settles flat again
         this.bench.setTilt(0, 0);
-        const dx = e.clientX - g.x0;
-        const dy = e.clientY - g.y0;
-        const quick = performance.now() - g.t0 < 420;
-        if (!cancelled && this.tool === 'hand' && quick && Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.6) this.flip(dx > 0 ? 1 : -1);
         break;
       }
       case 'loupe':
@@ -1202,12 +1201,75 @@ class Game {
     tip.style.top = `${at.y}px`;
   }
 
-  private flip(dir: 1 | -1 = -1) {
-    if (!this.bench) return;
-    sound.play('flip');
-    const flipped = this.bench.toggleFlip(dir);
-    $('#btn-flip').classList.toggle('on', flipped);
-    if (flipped) this.flash(`Reverse: ${this.ed.slip.clue}`);
+  /** The note tag lies on the print's top-left corner while the glove is on. */
+  private positionNote() {
+    this.bench?.setNote(this.tool === 'hand' && !this.finished && !this.ui.overlay.firstChild, !this.noteRead);
+  }
+
+  /** Labelled lines typed out one after another. Each line holds its space from the start; a tap finishes them all. */
+  private noteRows(rows: [string, string][]) {
+    const parts = rows.map(([label, text]) => {
+      const done = h('span', {});
+      const rest = h('span', { class: 'type-rest' }, text);
+      const row = h('div', { class: 'note-row' }, h('span', { class: 'note-k' }, label), h('p', { class: 'note-v' }, done, rest));
+      return { row, done, rest, text };
+    });
+    const el = h('div', { class: 'note-rows', title: 'Tap to finish' }, ...parts.map((p) => p.row));
+    let at = 0;
+    let i = 0;
+    const show = () =>
+      parts.forEach((p, n) => {
+        const k = n < at ? p.text.length : n === at ? i : 0;
+        p.done.textContent = p.text.slice(0, k);
+        p.rest.textContent = p.text.slice(k);
+        p.row.classList.toggle('on', n <= at);
+      });
+    const finish = () => {
+      at = parts.length;
+      show();
+    };
+    const step = () => {
+      const cur = parts[at];
+      if (!cur || !el.isConnected) return finish();
+      i = Math.min(cur.text.length, i + 2);
+      if (i % 6 === 0) sound.play('tick');
+      let wait = 22;
+      if (i >= cur.text.length) {
+        at++;
+        i = 0;
+        wait = 220;
+      }
+      show();
+      if (at < parts.length) setTimeout(step, wait);
+    };
+    el.onclick = finish;
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) finish();
+    else {
+      show();
+      setTimeout(step, 250);
+    }
+    return el;
+  }
+
+  /** What came in with the print, typed out. */
+  private openNote() {
+    const ed = this.ed;
+    sound.play('paper');
+    this.noteRead = true;
+    this.bench?.aimTool(null, false);
+    const close = () => {
+      sound.play('tap');
+      this.ui.overlay.replaceChildren();
+      this.positionNote();
+    };
+    const card = h('div', { class: 'note-card' },
+      h('div', { class: 'kicker' }, ed.lab ? `Practice sheet ${ed.id}` : `Received ${formatMonthDay(ed.eventDate)} · year unknown`),
+      h('h2', {}, 'Note with the print'),
+      this.noteRows([['Medium', ed.slip.medium], ['Condition', ed.slip.copy], ['Note', ed.slip.clue]]),
+      h('button', { class: 'btn primary', onclick: close }, 'Close'),
+    );
+    this.ui.overlay.replaceChildren(h('div', { class: 'scrim', onclick: (e: Event) => { if (e.target === e.currentTarget) close(); } }, card));
+    this.positionNote();
   }
 
   private onKey(e: KeyboardEvent) {
@@ -1534,7 +1596,7 @@ class Game {
       h('div', { class: 'kicker' }, fromHelp ? 'How the bench works' : this.mode === 'lab' ? 'Tool lab' : `Received ${formatMonthDay(this.ed.eventDate)} · year unknown`),
       h('h2', {}, fromHelp ? 'Restore the day’s print' : this.mode === 'lab' ? this.ed.title : this.ed.invitation),
       h('ol', { class: 'intro-steps' },
-        h('li', {}, h('strong', {}, 'Examine. '), 'Nobody knows what this print is or what is wrong with it. Tilt it, turn it over, magnify it.'),
+        h('li', {}, h('strong', {}, 'Examine. '), 'Nobody knows what this print is or what is wrong with it. Tilt it, magnify it, read its note.'),
         h('li', {}, h('strong', {}, 'Write the work order. '), 'List the faults you found, in the order you will treat them. A careless order can undo good work.'),
         h('li', {}, h('strong', {}, 'Treat and submit. '), 'Each fault has its own tool. Each step you submit is graded out of three stars and is final.'),
         h('li', {}, h('strong', {}, 'Date it. '), 'Say which year it is from, then file it to reveal its story.'),
@@ -1571,7 +1633,7 @@ class Game {
       {
         at: rect(this.bench?.frame()),
         title: 'The print',
-        text: 'Today’s damaged photograph. With the glove on, drag to tilt it under the light and swipe sideways to turn it over. Scroll or pinch to zoom.',
+        text: 'Today’s damaged photograph. With the glove on, drag to tilt it under the light. Scroll or pinch to zoom.',
       },
       {
         at: rect(this.bench?.rackRect()),
@@ -1582,7 +1644,7 @@ class Game {
       { at: '#btn-list', title: 'Work order', text: 'It starts blank. You list the faults you find, in the order you will treat them, and that order is binding.' },
       { at: '.panel-wrap', title: 'Tool controls', text: 'Settings and progress for the tool in your hand.' },
       { at: '#proof', title: 'Start, then Submit', text: 'First this opens the work order for you to write. After that it submits the step you are on: each one is graded out of three stars and is final.' },
-      { at: '#btn-flip', title: 'Flip', text: 'Turns the print over to read the slip on its back. A sideways swipe with the glove does the same.' },
+      { at: rect(this.bench?.noteRect()), title: 'Note', text: 'What came in with the print. It shows while the glove is on. Read it before you write the work order.' },
       { at: '.top-actions', title: 'Help, sound, archive', text: 'Replay this tour, switch the music and sounds, or open past prints and the Tool lab.' },
     ];
     const rects = stops.flatMap((s) => {
