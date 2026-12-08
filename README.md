@@ -1,8 +1,38 @@
-# The Dayprint Archive
+<p align="center">
+  <img src="docs/emblem.webp" width="140" alt="A torn photograph under a magnifying glass">
+</p>
 
-A daily photo-restoration game for Reddit, built on Devvit Web.
+<h1 align="center">The Dayprint Archive</h1>
+
+<p align="center">
+  A daily photo-restoration game for Reddit, built on Devvit Web.<br>
+  One damaged historical photograph a day. Restore it, then say which year it is from.
+</p>
+
+<p align="center">
+  <a href="https://www.reddit.com/r/DayprintArchive/">Play on r/DayprintArchive</a>
+  ·
+  <a href="#how-a-print-plays">How it plays</a>
+  ·
+  <a href="#tools">Tools</a>
+  ·
+  <a href="#editions">Editions</a>
+  ·
+  <a href="#development">Development</a>
+</p>
+
+<p align="center">
+  <img src="docs/gameplay.gif" width="760" alt="Gameplay: a torn print is tilted under the lamp, its work order is written, the tear is rejoined, a scratch is retouched, the tone is recovered, and the result is compared with the archive original">
+</p>
 
 Each day a post brings one damaged historical photograph from that date. Nobody tells you what it shows, which year it is from, or what is wrong with it. You examine it on a small 3D workbench, write its work order, restore it, and say which year it was taken. When the print is filed, the game shows the archive original, what happened that day, and a link to the holding institution.
+
+| | |
+| --- | --- |
+| **367 photographs** | One for every date of the year, 1857 to 2006, from public collections |
+| **Six kinds of work** | Tears, dust, scratches, faded tone, colour casts, and colour studies from documented evidence |
+| **Sealed answers** | The year and title never reach the browser until the print is filed |
+| **Daily play** | Streaks, a grade distribution per print, share and comment, practice on past prints |
 
 ## How a print plays
 
@@ -27,14 +57,16 @@ Every step is graded on the print as it looks, not on a formula, and the final i
 
 The tools lie on cloth rolls on the desk beside the print. Tap one to pick it up, and tap it again to put it down. Controls for the tool in hand sit on a short wooden strip at the bottom centre. With the glove on there are no controls, and the glove follows your pointer over the print: drag to tilt the print (it settles flat when you let go). The two pieces of a torn print tilt separately until they are rejoined. A note tag on the print's corner opens the note that came in with it. The work order opens from a button and is hidden otherwise.
 
-| Tool | Fault | What you do |
-| --- | --- | --- |
-| Tweezers | Torn print | Drag the loose piece, pin one feature, swing until a second feature lines up. Seats magnetically when close. |
-| Air bulb / soft brush | Loose dust | Puff flecks off. Tilting the print shows their shadows. Marks that don't move are in the emulsion. |
-| Retouch pen | Scratches, fixed specks | Tap clean texture beside the damage, then paint over it. The source keeps its distance from the pen across strokes until you pick a new one. |
-| Levels | Faded tone | Slide the black, mid and white markers under the histogram in to the ends of the hill. Bars outside the markers turn red: that detail is clipped. |
-| Balance | Colour cast | Drag the puck until the grey control patch reads neutral. |
-| Tint brush | Colourization | Paint only where a document records the colour. Each region cites its evidence. Areas with no colour record are marked unknown and should stay untinted. |
+| | Tool | Fault | What you do |
+| --- | --- | --- | --- |
+| <img src="docs/tools/glove.png" height="36" alt=""> | Glove | | Drag to tilt the print under the lamp. It settles flat when you let go. |
+| <img src="docs/tools/loupe.png" height="36" alt=""> | Loupe | | Magnify a spot to tell loose dust from marks in the emulsion. |
+| <img src="docs/tools/tweezers.png" height="36" alt=""> | Tweezers | Torn print | Drag the loose piece, pin one feature, swing until a second feature lines up. Seats magnetically when close. |
+| <img src="docs/tools/bulb.png" height="36" alt=""> <img src="docs/tools/brush.png" height="36" alt=""> | Air bulb / soft brush | Loose dust | Puff flecks off. Tilting the print shows their shadows. Marks that don't move are in the emulsion. The brush is faster but scuffs. |
+| <img src="docs/tools/pen.png" height="36" alt=""> | Retouch pen | Scratches, fixed specks | Tap clean texture beside the damage, then paint over it. The source keeps its distance from the pen across strokes until you pick a new one. |
+| <img src="docs/tools/levels.png" height="36" alt=""> | Levels | Faded tone | Slide the black, mid and white markers under the histogram in to the ends of the hill. Bars outside the markers turn red: that detail is clipped. |
+| <img src="docs/tools/balance.png" height="36" alt=""> | Balance | Colour cast | Drag the puck until the grey control patch reads neutral. |
+| <img src="docs/tools/tint.png" height="36" alt=""> | Tint brush | Colourization | Paint only where a document records the colour. Each region cites its evidence. Areas with no colour record are marked unknown and should stay untinted. |
 
 ## Editions
 
@@ -66,6 +98,7 @@ The downloaded source images (`tools/editions/cache/`) and the review sheet are 
 - Daily streaks, counted in UTC days.
 - Grade distribution for each print.
 - Share sheet, plus an optional "post to discussion" comment made as the user.
+- A daily print left half-way reopens at the step you were on, with the print as you left it.
 - Practice replays of past editions, which don't affect the streak.
 - A Tool lab with one practice sheet per tool.
 
@@ -88,7 +121,7 @@ On Reddit everything a player keeps is in Redis: results, streaks, stats, settin
 
 ### Server
 
-- `GET /api/init`, `POST /api/result`, `POST /api/reveal`, `POST /api/prefs`, `GET`/`POST /api/print`, `POST /api/comment` (`src/server/routes/api.ts`).
+- `GET /api/init`, `POST /api/result`, `POST /api/draft`, `POST /api/reveal`, `POST /api/prefs`, `GET`/`POST /api/print`, `POST /api/comment` (`src/server/routes/api.ts`).
 - A scheduler task posts each day's edition at 00:05 UTC. A Redis NX key stops a retried run from posting twice.
 - Moderator menu items: "post today's print" and "post an edition".
 - The app also posts once on install.
